@@ -214,6 +214,54 @@ CREATE INDEX IF NOT EXISTS idx_achievement_tiers_definition_id ON achievement_ti
 CREATE INDEX IF NOT EXISTS idx_liveries_car_id ON liveries (car_id);
 CREATE INDEX IF NOT EXISTS idx_car_track_setups_track_id ON car_track_setups (track_id);
 CREATE INDEX IF NOT EXISTS idx_events_starts_at ON events (starts_at);
+
+-- Season raffle
+CREATE TABLE IF NOT EXISTS raffle_cycles (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  name varchar NOT NULL,
+  starts_at timestamptz NOT NULL,
+  ends_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS raffle_draws (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  cycle_id uuid NOT NULL REFERENCES raffle_cycles(id) ON DELETE CASCADE,
+  name varchar NOT NULL,
+  kind varchar(10) NOT NULL,
+  cutoff_at timestamptz NOT NULL,
+  prizes jsonb NOT NULL DEFAULT '[]',
+  status varchar(10) NOT NULL DEFAULT 'PENDING',
+  drawn_at timestamptz NULL,
+  drawn_by_user_id varchar NULL,
+  pool_snapshot jsonb NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS raffle_winners (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  draw_id uuid NOT NULL REFERENCES raffle_draws(id) ON DELETE CASCADE,
+  place integer NOT NULL,
+  driver_profile_id uuid NOT NULL,
+  display_name varchar NOT NULL,
+  prize varchar NOT NULL,
+  status varchar(10) NOT NULL DEFAULT 'UNCLAIMED',
+  claim_deadline timestamptz NOT NULL,
+  claimed_at timestamptz NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS raffle_adjustments (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  cycle_id uuid NOT NULL REFERENCES raffle_cycles(id) ON DELETE CASCADE,
+  driver_profile_id uuid NOT NULL,
+  delta integer NOT NULL,
+  reason text NOT NULL,
+  effective_at timestamptz NOT NULL,
+  created_by_user_id varchar NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_raffle_draws_cycle_id ON raffle_draws (cycle_id);
+CREATE INDEX IF NOT EXISTS idx_raffle_winners_draw_id ON raffle_winners (draw_id);
+CREATE INDEX IF NOT EXISTS idx_raffle_adjustments_cycle_id ON raffle_adjustments (cycle_id);
+
 ```
 
 ## Step 5. Restart the backend
@@ -402,6 +450,8 @@ Off for every team until you switch it on, per team.
 - **Discord channel per event:** on the event page (admin), click **Discord channel** to create a new text channel for the whole event. First set Admin → Discord Bot → **Event category ID** (right-click the category in Discord → Copy Category ID). The bot additionally needs **Manage Channels** (on the server or on that category). The channel inherits the category permissions and starts with the event details.
 - **Weekly series events:** when you create or edit an event, pick the type **Weekly series** (the default is **Special event**). When a weekly event is **published**, its own Discord channel is created automatically (in the **Event category**, set above) and the sign-up is posted in it and **pinned**. The bot needs **Manage Channels** (as above) and **Manage Messages** (to pin) there. Without an event category a weekly event gets no sign-up post (it never goes to the events channel); if the channel could not be made, unpublish and publish the event again after fixing it. Special events are unchanged: sign-up in the events channel, a channel on demand with the **Discord channel** button.
 - **Team recap:** the **Recap** page (under Racing, after Results) needs nothing extra. It reads imported results and is cached for 5 minutes.
+- **Season raffle:** members see their entries on the **Raffle** page (under Racing). An admin sets up a year under **Admin → Settings → Raffle → New raffle year**: pick the first and last day and the end of each season (S1 to S3 get a quarterly draw, S4 the yearly one; the prizes start as the ones on the poster and can be edited until a draw is run). Entries come from imported race results: a driver gets credit when they drove at least one lap in a result (a result linked to a weekly series event = 1, linked to a special event = 5, +2 for their first race with the team, +1 for every 5th weekly race in a row). **Every result a driver is in earns entries**, so a driver in two results of the same race (two iRacing teams, two cars) is credited for both; the first-race bonus is still once per driver, and a streak counts races, not results. A result with **no event** also counts, as a weekly race (1 entry, and part of the streak sequence); if another result of the same race is linked to an event, it takes that event's type. So a one-off race that should give 5 entries has to be linked to its special event, and a non-weekly result that stays unlinked will break the streak of everyone who did not drive it. Spotters and strategists have no record in the results: give them credit with **Add or remove entries** (it keeps your reason on the driver's list). A **quarterly draw only counts the entries earned in its own season** (since the previous draw's last day; S1 from the first day of the year), and the **yearly draw counts every entry of the year**. Run a draw with **Run draw** once its last day has passed (**Run early** before that; its last day then becomes today); each winner then has 14 days to claim, and **Draw again** picks a replacement from the same pool.
+
 
 ## If something goes wrong
 
