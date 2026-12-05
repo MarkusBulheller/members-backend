@@ -1,4 +1,5 @@
 import { HttpException, Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { SignupStatus } from '../common/enums/signup-status.enum.js';
@@ -64,7 +65,11 @@ function escapeMarkdown(text: string): string {
 type ResolvedDriver =
   | { kind: 'member'; user: User }
   | { kind: 'guest'; profile: DriverProfile }
-  | { kind: 'unlinked' };
+  | { kind: 'unlinked'; reason: UnlinkedReason };
+
+/** Why a clicker can't sign up: no portal account (and no guest driver with their name), an account still
+ * waiting for approval, or one that was rejected or suspended. */
+type UnlinkedReason = 'NO_ACCOUNT' | 'PENDING' | 'BLOCKED';
 
 type ReplyKind = 'new' | 'update';
 
@@ -105,6 +110,7 @@ export class DiscordInteractionsService {
     private readonly guestSignupsService: EventGuestSignupsService,
     private readonly settingsService: DiscordBotSettingsService,
     private readonly discordBotService: DiscordBotService,
+    private readonly configService: ConfigService,
   ) {}
 
   /** Entry point for an already-verified interaction. Never throws. */
@@ -163,7 +169,7 @@ export class DiscordInteractionsService {
     if (!isEventOpenForSignups(event)) return this.closed('new', event);
 
     const driver = await this.resolveDriver(user.id, user.username ?? null);
-    if (driver.kind === 'unlinked') return this.unlinked('new', event, user);
+    if (driver.kind === 'unlinked') return this.unlinked('new', event, user, driver.reason);
 
     if (this.sortedSlots(event).length === 0) {
       return this.respond('new', 'This event has no start times to choose from yet.');
@@ -217,7 +223,7 @@ export class DiscordInteractionsService {
     }
 
     const driver = await this.resolveDriver(user.id, user.username ?? null);
-    if (driver.kind === 'unlinked') return this.unlinked('update', event, user);
+    if (driver.kind === 'unlinked') return this.unlinked('update', event, user, driver.reason);
 
     this.normalizeDraft(event, draft);
     if (!this.isComplete(event, draft)) return this.render('update', event, draft);
@@ -264,7 +270,7 @@ export class DiscordInteractionsService {
 
   private async withdraw(event: Event, user: DiscordInteractionUser): Promise<DiscordInteractionResponse> {
     const driver = await this.resolveDriver(user.id, user.username ?? null);
-    if (driver.kind === 'unlinked') return this.unlinked('new', event, user);
+    if (driver.kind === 'unlinked') return this.unlinked('new', event, user, driver.reason);
 
     this.drafts.delete(this.draftKey(user.id, event.id));
 
@@ -294,10 +300,11 @@ export class DiscordInteractionsService {
     if (user) {
       // A known account that isn't approved (pending / rejected / suspended) must not fall through
       // to guest matching — treat it as not linked.
-      return user.status === UserStatus.APPROVED ? { kind: 'member', user } : { kind: 'unlinked' };
+      if (user.status === UserStatus.APPROVED) return { kind: 'member', user };
+      return { kind: 'unlinked', reason: user.status === UserStatus.PENDING ? 'PENDING' : 'BLOCKED' };
     }
     const profile = await this.driversService.findGuestByDiscordIdentity(discordId, username);
-    return profile ? { kind: 'guest', profile } : { kind: 'unlinked' };
+    return profile ? { kind: 'guest', profile } : { kind: 'unlinked', reason: 'NO_ACCOUNT' };
   }
 
   private async loadExisting(event: Event, driver: ResolvedDriver): Promise<ExistingSelection | null> {
@@ -327,30 +334,60 @@ export class DiscordInteractionsService {
     return null;
   }
 
-  private async unlinked(kind: ReplyKind, event: Event, user: DiscordInteractionUser): Promise<DiscordInteractionResponse> {
+  /** The private reply to someone who can't sign up, saying what they can do about it, plus a DM to the
+   * alert user (at most once per 30 minutes per clicker). */
+  private async unlinked(
+    kind: ReplyKind,
+    event: Event,
+    user: DiscordInteractionUser,
+    reason: UnlinkedReason,
+  ): Promise<DiscordInteractionResponse> {
     const { alertUserId } = await this.settingsService.getInteractionConfig();
     if (alertUserId) {
       // Fire and forget: the reply must go out inside Discord's 3 seconds, the DM is best-effort.
-      void this.alertUnlinked(alertUserId, event, user);
+      void this.alertUnlinked(alertUserId, event, user, reason);
     }
     const contact = alertUserId ? `<@${alertUserId}>` : 'a team admin';
-    const username = this.cleanUsername(user);
-    return this.respond(
-      kind,
-      `I couldn't find a driver profile linked to your Discord account${username ? ` (@${username})` : ''}. Please contact ${contact} so they can link you.`,
-    );
+    return this.respond(kind, this.unlinkedMessage(reason, contact, this.cleanUsername(user)));
   }
 
-  private async alertUnlinked(alertUserId: string, event: Event, user: DiscordInteractionUser): Promise<void> {
+  private unlinkedMessage(reason: UnlinkedReason, contact: string, username: string): string {
+    // <...> keeps Discord from adding a link preview.
+    const portal = `<${this.portalUrl()}>`;
+    switch (reason) {
+      case 'PENDING':
+        return `Your account is still waiting for an admin to approve it. Once it is, you can sign up here or on the web app: ${portal}\nIf it has been a while, ask ${contact}.`;
+      case 'BLOCKED':
+        return `Your account can't sign up at the moment. Please contact ${contact}.`;
+      default:
+        return (
+          `You don't have a W2W account yet${username ? ` (@${username})` : ''}.\n` +
+          `**1.** Sign in with Discord on the web app: ${portal}\n` +
+          '**2.** An admin approves you.\n' +
+          '**3.** Sign up here or on the web app.\n' +
+          `Already drive for us as a guest? Ask ${contact} to link your Discord name.`
+        );
+    }
+  }
+
+  private portalUrl(): string {
+    return this.configService.get<string>('FRONTEND_URL', 'http://127.0.0.1:3000').replace(/\/+$/, '');
+  }
+
+  private async alertUnlinked(alertUserId: string, event: Event, user: DiscordInteractionUser, reason: UnlinkedReason): Promise<void> {
     const now = Date.now();
     const last = this.alertedAt.get(user.id);
     if (last !== undefined && now - last < ALERT_DEDUP_MS) return;
     this.rememberAlert(user.id, now);
 
     const username = this.cleanUsername(user);
+    const who = `<@${user.id}>${username ? ` (@${username})` : ''} tried to sign up for **${escapeMarkdown(event.title)}**`;
     const content =
-      `<@${user.id}>${username ? ` (@${username})` : ''} tried to sign up for **${escapeMarkdown(event.title)}** ` +
-      'but is not linked to a driver profile. Add their Discord username to a guest driver, or ask them to log in to the portal.';
+      reason === 'PENDING'
+        ? `${who}, but their account is waiting for approval: <${this.portalUrl()}/admin/members>`
+        : reason === 'BLOCKED'
+          ? `${who}, but their account is rejected or suspended.`
+          : `${who} but has no account yet. They were asked to sign in on the web app. If they already drive as a guest, add their Discord username to that driver.`;
     try {
       const sent = await this.discordBotService.sendDirectMessage(alertUserId, content);
       // A failed DM shouldn't mute the next attempt for half an hour.

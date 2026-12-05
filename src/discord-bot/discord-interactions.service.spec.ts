@@ -67,6 +67,7 @@ function makeService(opts: { event?: unknown; user?: unknown; profile?: unknown;
     guestSignupsService as never,
     settingsService as never,
     discordBotService as never,
+    { get: (_key: string, fallback?: string) => fallback } as never,
   );
   return { service, eventsRepository, usersRepository, driversService, signupsRepository, eventsService, guestSignupsService, discordBotService };
 }
@@ -127,13 +128,17 @@ describe('DiscordInteractionsService', () => {
       expect(res.type).toBe(4);
       expect(res.data?.flags).toBe(64);
       expect(res.data?.content).toBe(
-        `I couldn't find a driver profile linked to your Discord account (@clicker). Please contact <@${ALERT}> so they can link you.`,
+        "You don't have a W2W account yet (@clicker).\n" +
+          '**1.** Sign in with Discord on the web app: <http://127.0.0.1:3000>\n' +
+          '**2.** An admin approves you.\n' +
+          '**3.** Sign up here or on the web app.\n' +
+          `Already drive for us as a guest? Ask <@${ALERT}> to link your Discord name.`,
       );
       await flush();
       expect(discordBotService.sendDirectMessage).toHaveBeenCalledTimes(1);
       expect(discordBotService.sendDirectMessage).toHaveBeenCalledWith(
         ALERT,
-        `<@${CLICKER}> (@clicker) tried to sign up for **GES Le Mans 24h** but is not linked to a driver profile. Add their Discord username to a guest driver, or ask them to log in to the portal.`,
+        `<@${CLICKER}> (@clicker) tried to sign up for **GES Le Mans 24h** but has no account yet. They were asked to sign in on the web app. If they already drive as a guest, add their Discord username to that driver.`,
       );
 
       await service.handle(click(`sg:${EVENT_ID}`));
@@ -149,9 +154,8 @@ describe('DiscordInteractionsService', () => {
     it('without an alert user, points at a team admin and sends no DM', async () => {
       const { service, discordBotService } = makeService({ alertUserId: null });
       const res = await service.handle(click(`sg:${EVENT_ID}`));
-      expect(res.data?.content).toBe(
-        "I couldn't find a driver profile linked to your Discord account (@clicker). Please contact a team admin so they can link you.",
-      );
+      expect(res.data?.content).toContain('Sign in with Discord on the web app: <http://127.0.0.1:3000>');
+      expect(res.data?.content).toContain('Ask a team admin to link your Discord name.');
       await flush();
       expect(discordBotService.sendDirectMessage).not.toHaveBeenCalled();
     });
@@ -162,15 +166,26 @@ describe('DiscordInteractionsService', () => {
         profile: guestProfile,
       });
       const res = await service.handle(click(`sg:${EVENT_ID}`));
-      expect(res.data?.content).toMatch(/couldn't find a driver profile/);
+      expect(res.data?.content).toBe(`Your account can't sign up at the moment. Please contact <@${ALERT}>.`);
       expect(driversService.findGuestByDiscordIdentity).not.toHaveBeenCalled();
+    });
+
+    it('tells someone waiting for approval just that, with the web app link, and points the admin at the queue', async () => {
+      const { service, discordBotService } = makeService({ user: { ...memberUser, status: UserStatus.PENDING } });
+      const res = await service.handle(click(`sg:${EVENT_ID}`));
+      expect(res.data?.flags).toBe(64);
+      expect(res.data?.content).toContain('still waiting for an admin to approve it');
+      expect(res.data?.content).toContain('<http://127.0.0.1:3000>');
+      expect(res.data?.content).not.toContain("don't have a W2W account");
+      await flush();
+      expect(discordBotService.sendDirectMessage).toHaveBeenCalledWith(ALERT, expect.stringContaining('<http://127.0.0.1:3000/admin/members>'));
     });
 
     it('still replies when the alert DM throws or fails', async () => {
       const { service, discordBotService } = makeService();
       discordBotService.sendDirectMessage.mockRejectedValueOnce(new Error('boom'));
       const res = await service.handle(click(`sg:${EVENT_ID}`));
-      expect(res.data?.content).toMatch(/Please contact/);
+      expect(res.data?.content).toMatch(/Sign in with Discord/);
       await flush();
       // A failed DM doesn't start the 30-minute mute: the next click retries.
       discordBotService.sendDirectMessage.mockResolvedValueOnce(true);
