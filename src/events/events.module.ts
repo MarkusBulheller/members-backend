@@ -47,6 +47,13 @@ import { EventTeamThreadController } from './event-team-thread.controller.js';
 import { EventTeamThreadService } from './event-team-thread.service.js';
 import { EventChannelController } from './event-channel.controller.js';
 import { EventChannelService } from './event-channel.service.js';
+import { EventTeamTelemetryLap } from './telemetry/event-team-telemetry-lap.entity.js';
+import { EventTeamTelemetryState } from './telemetry/event-team-telemetry-state.entity.js';
+import { TelemetryController, TelemetryIngestController, TelemetryLinkController } from './telemetry/telemetry.controller.js';
+import { TelemetryIngestService } from './telemetry/telemetry-ingest.service.js';
+import { TelemetryLinkService } from './telemetry/telemetry-link.service.js';
+import { TelemetryReadService } from './telemetry/telemetry-read.service.js';
+import { TelemetryAutoStartService } from './telemetry/telemetry-auto-start.service.js';
 
 @Module({
   imports: [
@@ -65,6 +72,8 @@ import { EventChannelService } from './event-channel.service.js';
       Car,
       IracingTeamMember,
       RaceResult,
+      EventTeamTelemetryLap,
+      EventTeamTelemetryState,
     ]),
     DiscordBotModule,
     TeamAccessModule,
@@ -85,6 +94,9 @@ import { EventChannelService } from './event-channel.service.js';
     ReadinessController,
     EventTeamThreadController,
     EventChannelController,
+    TelemetryIngestController,
+    TelemetryLinkController,
+    TelemetryController,
   ],
   providers: [
     EventsService,
@@ -103,6 +115,10 @@ import { EventChannelService } from './event-channel.service.js';
     ReadinessService,
     EventTeamThreadService,
     EventChannelService,
+    TelemetryIngestService,
+    TelemetryLinkService,
+    TelemetryReadService,
+    TelemetryAutoStartService,
   ],
   exports: [TeamPlanEventsService, EventsService, EventGuestSignupsService],
 })

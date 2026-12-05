@@ -262,6 +262,41 @@ CREATE INDEX IF NOT EXISTS idx_raffle_draws_cycle_id ON raffle_draws (cycle_id);
 CREATE INDEX IF NOT EXISTS idx_raffle_winners_draw_id ON raffle_winners (draw_id);
 CREATE INDEX IF NOT EXISTS idx_raffle_adjustments_cycle_id ON raffle_adjustments (cycle_id);
 
+-- Live telemetry from the W2W Overlays desktop app
+ALTER TABLE event_teams ADD COLUMN IF NOT EXISTS telemetry_token varchar(64) NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_event_teams_telemetry_token ON event_teams (telemetry_token) WHERE telemetry_token IS NOT NULL;
+CREATE TABLE IF NOT EXISTS event_team_telemetry_laps (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  event_team_id uuid NOT NULL REFERENCES event_teams(id) ON DELETE CASCADE,
+  subsession_id bigint NOT NULL,
+  session_num integer NOT NULL,
+  lap integer NOT NULL,
+  car_idx integer NOT NULL DEFAULT -1,
+  lap_time_seconds numeric(8,3) NULL,
+  pit_lap boolean NOT NULL DEFAULT false,
+  driver_cust_id integer NULL,
+  driver_name varchar(100) NOT NULL DEFAULT '',
+  fuel_at_line_liters numeric(7,2) NULL,
+  fuel_source varchar(10) NULL,
+  position integer NOT NULL DEFAULT 0,
+  class_position integer NOT NULL DEFAULT 0,
+  session_time_seconds numeric(10,3) NOT NULL DEFAULT 0,
+  reporter_cust_id integer NULL,
+  reporter_driving boolean NOT NULL DEFAULT false,
+  received_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT uq_event_team_telemetry_laps_lap UNIQUE (event_team_id, subsession_id, session_num, lap)
+);
+CREATE INDEX IF NOT EXISTS idx_event_team_telemetry_laps_event_team_id ON event_team_telemetry_laps (event_team_id);
+CREATE TABLE IF NOT EXISTS event_team_telemetry_state (
+  event_team_id uuid PRIMARY KEY REFERENCES event_teams(id) ON DELETE CASCADE,
+  snapshot jsonb NOT NULL,
+  reporter_cust_id integer NULL,
+  reporter_driving boolean NOT NULL DEFAULT false,
+  received_at timestamptz NOT NULL DEFAULT now(),
+  car_subsession_id bigint NULL,
+  car_idx integer NULL,
+  car_set_by_driver boolean NOT NULL DEFAULT false
+);
 ```
 
 ## Step 5. Restart the backend
@@ -452,6 +487,13 @@ Off for every team until you switch it on, per team.
 - **Team recap:** the **Recap** page (under Racing, after Results) needs nothing extra. It reads imported results and is cached for 5 minutes.
 - **Season raffle:** members see their entries on the **Raffle** page (under Racing). An admin sets up a year under **Admin → Settings → Raffle → New raffle year**: pick the first and last day and the end of each season (S1 to S3 get a quarterly draw, S4 the yearly one; the prizes start as the ones on the poster and can be edited until a draw is run). Entries come from imported race results: a driver gets credit when they drove at least one lap in a result (a result linked to a weekly series event = 1, linked to a special event = 5, +2 for their first race with the team, +1 for every 5th weekly race in a row). **Every result a driver is in earns entries**, so a driver in two results of the same race (two iRacing teams, two cars) is credited for both; the first-race bonus is still once per driver, and a streak counts races, not results. A result with **no event** also counts, as a weekly race (1 entry, and part of the streak sequence); if another result of the same race is linked to an event, it takes that event's type. So a one-off race that should give 5 entries has to be linked to its special event, and a non-weekly result that stays unlinked will break the streak of everyone who did not drive it. Spotters and strategists have no record in the results: give them credit with **Add or remove entries** (it keeps your reason on the driver's list). A **quarterly draw only counts the entries earned in its own season** (since the previous draw's last day; S1 from the first day of the year), and the **yearly draw counts every entry of the year**. Run a draw with **Run draw** once its last day has passed (**Run early** before that; its last day then becomes today); each winner then has 14 days to claim, and **Draw again** picks a replacement from the same pool.
 
+- **Live telemetry (W2W Overlays):** on a team's plan page (admin or the team's lead) click **Telemetry link**, switch **Receive live data** on, and paste the address and the token into the overlay app (**App → Team live data**, then **Send test**). The address is this backend's `/telemetry/ingest`, which must be reachable over https from the drivers' PCs (it is an ordinary short POST: the existing `location /` proxy covers it, no extra nginx block). While data arrives, the plan page shows a live panel (driver, lap, position, fuel with an "Estimated" badge when a teammate's app sends it, each stint against its plan, a low-fuel warning). Every member who may see the plan sees it; it is never on the public follow page or the overlay. Details to know:
+  - The token is stored as it is and shown again for copying (like the follow links). **Make a new token** or switching it off stops the old one on its next request.
+  - One token is one car. Data from another car of the same race is refused (403, the app shows "Token rejected"); if the driver's app reports a different car than a watcher's, the driver's car wins.
+  - A lap sent twice is stored once; a copy from the driver replaces one from a teammate who was only watching. A single odd lap is skipped, never blocking the app's queue. Requests are limited to about 5 a second per token (in memory: one backend process).
+  - **Re-plan from actuals** (admin / lead, in the live panel) shows a preview and saves nothing until confirmed. It saves the lap time and fuel use measured so far for the team and for each driver with 3 or more clean laps; the planner then resizes every stint that has not finished by itself (a stint is always a full tank at its driver's pace). Finished stints and the drivers are never changed.
+  - **Automatic Start now:** only with **Race mode** on, only in the race session, and only when the driver in the car changes to the driver planned for the next stint. Any other change of driver is left to you (the panel shows "Not the planned driver"). Pressing Start now again undoes it.
+  - Laps are kept. **Pace from earlier races** appears on the plan page before a race when the same car has run the same track before: one click sets the team's lap time and fuel use (and each known driver's) from those laps. Wet and dry laps are not told apart.
 
 ## If something goes wrong
 

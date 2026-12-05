@@ -6,8 +6,9 @@ import { filter, interval, map, merge, Observable, Subject } from 'rxjs';
  *  - 'team': the team's own settings row.
  *  - 'drivers': planning INPUTS (signups/availability, guest drivers, per-driver pace). The stint
  *    rows are untouched; a change that also rewrites stints emits 'stints' as well.
- *  - 'event': event-level data (fuel/tyre limit, status, timeslots). */
-export type TeamPlanChangeKind = 'stints' | 'team' | 'drivers' | 'event';
+ *  - 'event': event-level data (fuel/tyre limit, status, timeslots).
+ *  - 'telemetry': new live data from the team car (laps / status), sent at most once a second. */
+export type TeamPlanChangeKind = 'stints' | 'team' | 'drivers' | 'event' | 'telemetry';
 
 /** Wildcard team id: deliver to every team's subscribers of the event (event-level changes such
  * as the fuel limit, or a signup change where the affected team isn't known). */

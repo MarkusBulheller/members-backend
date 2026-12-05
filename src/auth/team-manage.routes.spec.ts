@@ -87,6 +87,16 @@ const EXPECTED: Record<string, Kind> = {
   'PublicFollowController.getState': 'PUBLIC',
   'PublicFollowController.stream': 'PUBLIC',
 
+  // --- live telemetry from the W2W Overlays desktop app ----------------------------------
+  // The app has no login: it authenticates with the team's telemetry token (checked in the service).
+  'TelemetryIngestController.ingest': 'PUBLIC',
+  // The token is a credential: admins and the team's leads.
+  'TelemetryLinkController.get': lead(),
+  'TelemetryLinkController.update': lead(),
+  // Read side, same visibility as the plan: any member (draft events: admins only, checked in the service).
+  'TelemetryController.get': 'MEMBER',
+  'TelemetryController.history': 'MEMBER',
+
   // --- leads of one event crew: choosing them is admin only (a lead can't appoint leads) ---
   'EventTeamLeadsController.list': 'ADMIN',
   'EventTeamLeadsController.replace': 'ADMIN',
@@ -172,6 +182,8 @@ describe('route permission map (events module, incl. the team-lead admin routes)
         'FollowLinkController.publishPlan',
         'PlanBaselineController.set',
         'PlanBaselineController.clear',
+        'TelemetryLinkController.get',
+        'TelemetryLinkController.update',
       ].sort(),
     );
   });
@@ -188,6 +200,8 @@ describe('route permission map (events module, incl. the team-lead admin routes)
       'EventTeamDummyDriversController',
       'FollowLinkController',
       'PlanBaselineController',
+      'TelemetryLinkController',
+      'TelemetryController',
     ];
     for (const controller of controllersUnderTest().filter((c) => planControllers.includes(c.name))) {
       expect(String(Reflect.getMetadata(PATH_METADATA, controller))).toContain(':teamId');

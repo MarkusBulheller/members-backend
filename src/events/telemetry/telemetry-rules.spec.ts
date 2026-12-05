@@ -1,0 +1,307 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  aggregatePace,
+  autoStartStint,
+  decideCar,
+  deriveStints,
+  RateLimiter,
+  shouldReplaceLap,
+  shouldReplaceStatus,
+  STATUS_TAKEOVER_MS,
+  Throttle,
+  type TelemetryLapRow,
+} from './telemetry-rules.js';
+
+describe('shouldReplaceLap', () => {
+  it('lets a driving reporter replace a copy from someone watching (real fuel beats estimated)', () => {
+    expect(shouldReplaceLap({ reporterDriving: false }, { reporterDriving: true })).toBe(true);
+  });
+
+  it('keeps the stored copy for a retry or a worse copy', () => {
+    expect(shouldReplaceLap({ reporterDriving: true }, { reporterDriving: true })).toBe(false);
+    expect(shouldReplaceLap({ reporterDriving: true }, { reporterDriving: false })).toBe(false);
+    expect(shouldReplaceLap({ reporterDriving: false }, { reporterDriving: false })).toBe(false);
+  });
+});
+
+describe('shouldReplaceStatus', () => {
+  const now = new Date('2026-12-01T20:00:00Z');
+  const ago = (ms: number) => new Date(now.getTime() - ms);
+
+  it('always takes the first status and a driving reporter', () => {
+    expect(shouldReplaceStatus(null, { reporterDriving: false }, now)).toBe(true);
+    expect(shouldReplaceStatus({ reporterDriving: true, receivedAt: ago(1000) }, { reporterDriving: true }, now)).toBe(true);
+  });
+
+  it('lets a watcher replace a watcher', () => {
+    expect(shouldReplaceStatus({ reporterDriving: false, receivedAt: ago(1000) }, { reporterDriving: false }, now)).toBe(true);
+  });
+
+  it('does not let a watcher replace a driver who is still sending', () => {
+    expect(shouldReplaceStatus({ reporterDriving: true, receivedAt: ago(5000) }, { reporterDriving: false }, now)).toBe(false);
+    expect(shouldReplaceStatus({ reporterDriving: true, receivedAt: ago(STATUS_TAKEOVER_MS) }, { reporterDriving: false }, now)).toBe(false);
+  });
+
+  it('lets a reporter update their own status at once, also after getting out of the car', () => {
+    const driverBefore = { reporterDriving: true, reporterCustId: 42, receivedAt: ago(5000) };
+    expect(shouldReplaceStatus(driverBefore, { reporterDriving: false, reporterCustId: 42 }, now)).toBe(true);
+    expect(shouldReplaceStatus(driverBefore, { reporterDriving: false, reporterCustId: 43 }, now)).toBe(false);
+    expect(shouldReplaceStatus({ ...driverBefore, reporterCustId: null }, { reporterDriving: false, reporterCustId: null }, now)).toBe(false);
+  });
+
+  it('lets a watcher take over once the driver has been quiet for 15 s', () => {
+    expect(shouldReplaceStatus({ reporterDriving: true, receivedAt: ago(STATUS_TAKEOVER_MS + 1) }, { reporterDriving: false }, now)).toBe(true);
+  });
+});
+
+describe('decideCar', () => {
+  const anchor = { subSessionId: 100, carIdx: 9, setByDriver: false };
+
+  it('takes the first car of a race instance, and a new race instance starts over', () => {
+    expect(decideCar(null, { subSessionId: 100, carIdx: 9, driving: false })).toBe('set');
+    expect(decideCar(anchor, { subSessionId: 200, carIdx: 4, driving: false })).toBe('set');
+  });
+
+  it('accepts the same car', () => {
+    expect(decideCar(anchor, { subSessionId: 100, carIdx: 9, driving: false })).toBe('accept');
+    expect(decideCar({ ...anchor, setByDriver: true }, { subSessionId: 100, carIdx: 9, driving: true })).toBe('accept');
+  });
+
+  it('rejects another car of the same race', () => {
+    expect(decideCar(anchor, { subSessionId: 100, carIdx: 4, driving: false })).toBe('reject');
+    expect(decideCar({ ...anchor, setByDriver: true }, { subSessionId: 100, carIdx: 4, driving: true })).toBe('reject');
+  });
+
+  it('switches to the car of a driving reporter when the first car only came from someone watching', () => {
+    expect(decideCar(anchor, { subSessionId: 100, carIdx: 4, driving: true })).toBe('reanchor');
+  });
+});
+
+describe('deriveStints', () => {
+  let sessionTime = 0;
+  /** Laps of 100 s unless given; fuel 4 l per lap from a 60 l start unless given. */
+  const lap = (n: number, driver: number, extra: Partial<TelemetryLapRow> = {}): TelemetryLapRow => {
+    sessionTime = n * 100;
+    return {
+      lap: n,
+      lapTimeSeconds: 100,
+      pitLap: false,
+      driverCustId: driver,
+      driverName: `Driver ${driver}`,
+      fuelAtLineLiters: 60 - n * 4,
+      fuelSource: 'real',
+      sessionTimeSeconds: sessionTime,
+      ...extra,
+    };
+  };
+
+  it('starts a new stint when the driver changes at a stop', () => {
+    const laps = [lap(1, 1), lap(2, 1), lap(3, 1, { pitLap: true }), lap(4, 2, { pitLap: true }), lap(5, 2), lap(6, 2)];
+    const stints = deriveStints(laps);
+    expect(stints.map((s) => [s.driverCustId, s.fromLap, s.toLap, s.laps])).toEqual([
+      [1, 1, 3, 3],
+      [2, 4, 6, 3],
+    ]);
+    // the in-lap and out-lap of the driver change are not stops inside a stint
+    expect(stints.map((s) => s.pitStops)).toEqual([0, 0]);
+  });
+
+  it('keeps a stop without a driver change inside the stint and counts it', () => {
+    const laps = [lap(1, 1), lap(2, 1), lap(3, 1, { pitLap: true }), lap(4, 1, { pitLap: true }), lap(5, 1), lap(6, 1)];
+    const [stint] = deriveStints(laps);
+    expect(stint.laps).toBe(6);
+    expect(stint.pitStops).toBe(1);
+  });
+
+  it('also splits on a driver change without a pit lap (an app that joined late)', () => {
+    expect(deriveStints([lap(10, 1), lap(11, 1), lap(12, 2), lap(13, 2)]).map((s) => s.driverCustId)).toEqual([1, 2]);
+  });
+
+  it('matches drivers by name when the customer id is unknown', () => {
+    const laps = [lap(1, 1, { driverCustId: null }), lap(2, 1, { driverCustId: null }), lap(3, 2, { driverCustId: null })];
+    expect(deriveStints(laps)).toHaveLength(2);
+  });
+
+  it('sorts laps that arrive out of order', () => {
+    expect(deriveStints([lap(3, 1), lap(1, 1), lap(2, 1)])[0]).toMatchObject({ fromLap: 1, toLap: 3 });
+  });
+
+  it('averages only clean laps: no pit laps, not lap 1, within 107% of the median', () => {
+    const laps = [
+      lap(1, 1, { lapTimeSeconds: 130 }), // standing start
+      lap(2, 1, { lapTimeSeconds: 100 }),
+      lap(3, 1, { lapTimeSeconds: 102 }),
+      lap(4, 1, { lapTimeSeconds: 140 }), // yellow
+      lap(5, 1, { lapTimeSeconds: 101 }),
+      lap(6, 1, { lapTimeSeconds: 160, pitLap: true }),
+      lap(7, 1, { lapTimeSeconds: null }), // not fully seen
+    ];
+    const [stint] = deriveStints(laps);
+    expect(stint.avgLapTime).toBe(101);
+    expect(stint.cleanLaps).toBe(3);
+  });
+
+  it('takes fuel per lap from consecutive real readings, skipping laps with a refuel', () => {
+    const laps = [lap(1, 1), lap(2, 1), lap(3, 1), lap(4, 1, { pitLap: true, fuelAtLineLiters: 80 }), lap(5, 1, { fuelAtLineLiters: 76 })];
+    const [stint] = deriveStints(laps);
+    expect(stint.fuelPerLap).toBe(4);
+    expect(stint.fuelPerLapSource).toBe('real');
+  });
+
+  it('falls back to estimated readings and says so', () => {
+    const laps = [1, 2, 3].map((n) => lap(n, 1, { fuelSource: 'estimated', fuelAtLineLiters: 60 - n * 5 }));
+    const [stint] = deriveStints(laps);
+    expect(stint.fuelPerLap).toBe(5);
+    expect(stint.fuelPerLapSource).toBe('estimated');
+  });
+
+  it('ignores estimated readings when the stint has real ones', () => {
+    const laps = [lap(1, 1), lap(2, 1), lap(3, 1, { fuelSource: 'estimated', fuelAtLineLiters: 20 })];
+    expect(deriveStints(laps)[0].fuelPerLap).toBe(4); // only 1 -> 2 is a real pair
+  });
+
+  it('has no fuel per lap without two readings', () => {
+    const [stint] = deriveStints([lap(1, 1, { fuelAtLineLiters: null })]);
+    expect(stint.fuelPerLap).toBeNull();
+    expect(stint.fuelPerLapSource).toBeNull();
+  });
+
+  it('gives the session time the stint started: the end of the lap before, else its first lap minus its time', () => {
+    const stints = deriveStints([lap(1, 1), lap(2, 1), lap(3, 2)]);
+    expect(stints[0].startSessionTime).toBe(0); // 100 - 100
+    expect(stints[1].startSessionTime).toBe(200); // lap 2 ended at 200
+    expect(stints[1].endSessionTime).toBe(300);
+  });
+
+  it('returns nothing for no laps', () => {
+    expect(deriveStints([])).toEqual([]);
+  });
+});
+
+describe('autoStartStint', () => {
+  const stints = [
+    { id: 's1', driverUserId: 'anna', started: true },
+    { id: 's2', driverUserId: 'ben', started: false },
+    { id: 's3', driverUserId: 'anna', started: false },
+  ];
+  const input = (over: Partial<Parameters<typeof autoStartStint>[0]> = {}) => ({
+    raceMode: true,
+    now: { subSessionId: 1, sessionNum: 2, isRace: true, driverCustId: 22 },
+    before: { subSessionId: 1, sessionNum: 2, driverCustId: 11 },
+    stints,
+    userIdOfDriver: 'ben',
+    ...over,
+  });
+
+  it('starts the next stint when its planned driver gets in', () => {
+    expect(autoStartStint(input())).toBe('s2');
+  });
+
+  it('does nothing outside race mode or outside a race session', () => {
+    expect(autoStartStint(input({ raceMode: false }))).toBeNull();
+    expect(autoStartStint(input({ now: { subSessionId: 1, sessionNum: 2, isRace: false, driverCustId: 22 } }))).toBeNull();
+  });
+
+  it('does nothing without a real change of driver in the same session', () => {
+    expect(autoStartStint(input({ before: null }))).toBeNull();
+    expect(autoStartStint(input({ before: { subSessionId: 1, sessionNum: 2, driverCustId: 22 } }))).toBeNull();
+    expect(autoStartStint(input({ before: { subSessionId: 1, sessionNum: 1, driverCustId: 11 } }))).toBeNull(); // practice -> race
+    expect(autoStartStint(input({ before: { subSessionId: 1, sessionNum: 2, driverCustId: null } }))).toBeNull();
+  });
+
+  it('does not guess when the new driver is not the one planned next (or not on the roster)', () => {
+    expect(autoStartStint(input({ userIdOfDriver: 'cleo' }))).toBeNull();
+    expect(autoStartStint(input({ userIdOfDriver: null }))).toBeNull();
+  });
+
+  it('never starts a stint twice and does nothing after the last stint', () => {
+    expect(autoStartStint(input({ stints: stints.map((s) => ({ ...s, started: s.id !== 's3' })), userIdOfDriver: 'anna' }))).toBe('s3');
+    expect(autoStartStint(input({ stints: stints.map((s) => ({ ...s, started: true })) }))).toBeNull();
+  });
+
+  it('starts the first stint when none has started and its driver takes over from someone else', () => {
+    expect(autoStartStint(input({ stints: stints.map((s) => ({ ...s, started: false })), userIdOfDriver: 'anna' }))).toBe('s1');
+  });
+});
+
+describe('aggregatePace', () => {
+  const stint = (avgLapTime: number | null, cleanLaps: number, fuelPerLap: number | null, fuelPerLapSource: 'real' | 'estimated' | null, laps: number) => ({
+    avgLapTime,
+    cleanLaps,
+    fuelPerLap,
+    fuelPerLapSource,
+    laps,
+  });
+
+  it('weights lap time by clean laps and fuel by stint laps', () => {
+    const pace = aggregatePace([stint(100, 30, 4, 'real', 32), stint(103, 10, 5, 'real', 8)]);
+    expect(pace.lapTime).toBe(100.75); // (100*30 + 103*10) / 40
+    expect(pace.fuelPerLap).toBe(4.2); // (4*32 + 5*8) / 40
+    expect(pace.fuelPerLapSource).toBe('real');
+    expect(pace.cleanLaps).toBe(40);
+    expect(pace.laps).toBe(40);
+  });
+
+  it('leaves estimated fuel out when there are real readings', () => {
+    expect(aggregatePace([stint(100, 10, 4, 'real', 10), stint(100, 10, 9, 'estimated', 10)]).fuelPerLap).toBe(4);
+  });
+
+  it('uses estimated fuel when that is all there is, and says so', () => {
+    const pace = aggregatePace([stint(100, 10, 6, 'estimated', 10)]);
+    expect(pace.fuelPerLap).toBe(6);
+    expect(pace.fuelPerLapSource).toBe('estimated');
+  });
+
+  it('has no figures without data', () => {
+    expect(aggregatePace([])).toEqual({ lapTime: null, cleanLaps: 0, fuelPerLap: null, fuelPerLapSource: null, laps: 0 });
+    expect(aggregatePace([stint(null, 0, null, null, 3)]).lapTime).toBeNull();
+  });
+});
+
+describe('RateLimiter', () => {
+  it('allows a burst, then refills at the rate', () => {
+    let now = 0;
+    const limiter = new RateLimiter(5, 10, () => now);
+    for (let i = 0; i < 10; i += 1) expect(limiter.take('t')).toBe(true);
+    expect(limiter.take('t')).toBe(false);
+    now = 200; // one token back
+    expect(limiter.take('t')).toBe(true);
+    expect(limiter.take('t')).toBe(false);
+  });
+
+  it('keeps keys apart', () => {
+    const limiter = new RateLimiter(1, 1, () => 0);
+    expect(limiter.take('a')).toBe(true);
+    expect(limiter.take('b')).toBe(true);
+    expect(limiter.take('a')).toBe(false);
+  });
+});
+
+describe('Throttle', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('fires at once, then at most once per interval, delivering the last call at the end', () => {
+    vi.useFakeTimers();
+    const fired: string[] = [];
+    const throttle = new Throttle(1000, (key) => fired.push(key), () => Date.now());
+    throttle.call('team');
+    throttle.call('team');
+    throttle.call('team');
+    expect(fired).toEqual(['team']);
+    vi.advanceTimersByTime(999);
+    expect(fired).toEqual(['team']);
+    vi.advanceTimersByTime(1);
+    expect(fired).toEqual(['team', 'team']);
+    vi.advanceTimersByTime(5000);
+    expect(fired).toEqual(['team', 'team']); // nothing left over
+  });
+
+  it('keeps teams apart', () => {
+    const fired: string[] = [];
+    const throttle = new Throttle(1000, (key) => fired.push(key), () => 0);
+    throttle.call('a');
+    throttle.call('b');
+    expect(fired).toEqual(['a', 'b']);
+    throttle.clear();
+  });
+});

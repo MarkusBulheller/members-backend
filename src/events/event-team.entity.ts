@@ -135,6 +135,13 @@ export class EventTeam {
   @Column({ name: 'strategy_token', type: 'varchar', length: 64, nullable: true, select: false })
   strategyToken: string | null;
 
+  /** Write token for the team's live telemetry: the W2W Overlays desktop app sends the car's laps and
+   * status with it (POST /telemetry/ingest). 32 random bytes, base64url; null = off. select:false like the
+   * other tokens; only the telemetry services read it, by selecting it explicitly. Never logged. */
+  @Index('uq_event_teams_telemetry_token', { unique: true, where: '"telemetry_token" IS NOT NULL' })
+  @Column({ name: 'telemetry_token', type: 'varchar', length: 64, nullable: true, select: false })
+  telemetryToken: string | null;
+
   /** The schedule exactly as the plan page computes it (start/end, fuel and tyres per stint),
    * published by the plan page so the follow page and overlay show what the planner shows — the
    * server only knows each stint's stored duration, the planner recalculates it live from fuel,
