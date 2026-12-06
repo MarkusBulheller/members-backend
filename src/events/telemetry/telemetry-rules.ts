@@ -87,7 +87,8 @@ export interface ActualStint {
   fromLap: number;
   toLap: number;
   laps: number;
-  /** Stops in the stint that kept the same driver (a stop with a driver change ends the stint). */
+  /** Trips through the pits inside the stint that were no real stop: no driver change and no refuel (a
+   * drive-through penalty, for example). A stop that refuels, or changes the driver, ends the stint. */
   pitStops: number;
   /** Average of the clean laps (no pit lap, not the race's first lap, within 107% of the stint's median). */
   avgLapTime: number | null;
@@ -126,21 +127,70 @@ function fuelUses(stintLaps: TelemetryLapRow[], byLap: Map<number, TelemetryLapR
   return uses;
 }
 
+function sameDriver(a: TelemetryLapRow, b: TelemetryLapRow): boolean {
+  return a.driverCustId !== null && b.driverCustId !== null ? a.driverCustId === b.driverCustId : a.driverName === b.driverName;
+}
+
+/** At least this many litres more in the tank than at the line before: the car was refuelled. */
+const REFUEL_MIN_LITERS = 1;
+
+/** The laps where a new stint starts although the driver stays: a stop with a refuel (every planned stint is
+ * one tank, whoever drives it). Looks at each run of pit laps in a row: the stint starts at the lap where the
+ * fuel at the line jumps up. When the fuel is unknown the stop still counts: the stint starts with the second lap
+ * of the run (or the lap after a single pit lap). A run where every reading is known and the tank never fills
+ * (a drive-through) is not a stop, and a run that holds a driver change is left to the driver rule. */
+function refuelStarts(ordered: TelemetryLapRow[], byLap: Map<number, TelemetryLapRow>): Set<number> {
+  const starts = new Set<number>();
+  let i = 0;
+  while (i < ordered.length) {
+    if (!ordered[i].pitLap) {
+      i += 1;
+      continue;
+    }
+    let j = i;
+    while (j + 1 < ordered.length && ordered[j + 1].pitLap && ordered[j + 1].lap === ordered[j].lap + 1) j += 1;
+    const run = ordered.slice(i, j + 1);
+    const before = byLap.get(run[0].lap - 1);
+    const after = byLap.get(run[run.length - 1].lap + 1);
+    i = j + 1;
+
+    const sequence = [...(before ? [before] : []), ...run, ...(after ? [after] : [])];
+    if (sequence.some((l, k) => k > 0 && !sameDriver(sequence[k - 1], l))) continue;
+
+    let jump: TelemetryLapRow | undefined;
+    let unknown = !before;
+    for (const lap of run) {
+      const previous = byLap.get(lap.lap - 1);
+      if (!previous || previous.fuelAtLineLiters === null || lap.fuelAtLineLiters === null) {
+        unknown = true;
+        continue;
+      }
+      if (lap.fuelAtLineLiters - previous.fuelAtLineLiters >= REFUEL_MIN_LITERS) {
+        jump = lap;
+        break;
+      }
+    }
+    if (jump) starts.add(jump.lap);
+    else if (unknown && before) {
+      if (run.length >= 2) starts.add(run[1].lap);
+      else if (after) starts.add(after.lap);
+    }
+  }
+  return starts;
+}
+
 /** Splits the laps of one race into the stints that were actually driven: a new stint starts whenever the
- * driver changes (normally at a stop). A stop without a driver change stays in the stint. */
+ * driver changes or the car is refuelled at a stop, so a driver who goes straight back out is on a new stint,
+ * like the planner's. A trip through the pits without either stays in the stint. */
 export function deriveStints(laps: TelemetryLapRow[]): ActualStint[] {
   const ordered = [...laps].sort((a, b) => a.lap - b.lap);
   const byLap = new Map(ordered.map((l) => [l.lap, l]));
+  const refuels = refuelStarts(ordered, byLap);
   const groups: TelemetryLapRow[][] = [];
   for (const lap of ordered) {
     const current = groups[groups.length - 1];
     const previous = current?.[current.length - 1];
-    const sameDriver =
-      previous !== undefined &&
-      (previous.driverCustId !== null && lap.driverCustId !== null
-        ? previous.driverCustId === lap.driverCustId
-        : previous.driverName === lap.driverName);
-    if (current && sameDriver) current.push(lap);
+    if (current && previous !== undefined && sameDriver(previous, lap) && !refuels.has(lap.lap)) current.push(lap);
     else groups.push([lap]);
   }
 
@@ -159,8 +209,8 @@ export function deriveStints(laps: TelemetryLapRow[]): ActualStint[] {
       fuelPerLapSource = uses.length > 0 ? 'estimated' : null;
     }
 
-    // A stop inside the stint: pit laps that are neither at its start (the out-lap after a driver change) nor,
-    // when another stint follows, at its end (the in-lap of that driver change). Consecutive pit laps are one stop.
+    // A trip through the pits inside the stint: pit laps that are neither at its start (the out-lap of a stop)
+    // nor, when another stint follows, at its end (the in-lap of that stop). Consecutive pit laps are one trip.
     let trailingPit = stintLaps.length;
     while (index < groups.length - 1 && trailingPit > 0 && stintLaps[trailingPit - 1].pitLap) trailingPit -= 1;
     let pitStops = 0;
@@ -192,34 +242,58 @@ export function deriveStints(laps: TelemetryLapRow[]): ActualStint[] {
 
 // --- automatic "Start now" -------------------------------------------------------------------------
 
+/** A stall time under this (seconds) is a drive-through, not a stop. */
+const MIN_STALL_SECONDS = 2;
+/** After a stop that a stint was started in, this much longer than the pit lane time must pass before another
+ * stint may be started by a stop. */
+const STOP_GRACE_SECONDS = 20;
+
 export interface AutoStartInput {
   raceMode: boolean;
   /** The status now and the one stored before it (null when there was none). */
   now: { subSessionId: number; sessionNum: number; isRace: boolean; driverCustId: number | null };
   before: { subSessionId: number; sessionNum: number; driverCustId: number | null } | null;
+  /** A stop timed since the status before (seconds in the pit lane and in the box), null when there was none. */
+  stop: { lane: number; stall: number } | null;
+  nowMs: number;
   /** The team's stints in plan order. */
-  stints: { id: string; driverUserId: string | null; started: boolean }[];
+  stints: { id: string; driverUserId: string | null; started: boolean; startedAtMs: number | null }[];
   /** The member behind an iRacing id (null when the driver is not on the roster). */
   userIdOfDriver: string | null;
 }
 
-/** Which stint to mark as started because the driver in the car changed, or null. Only in race mode, only in
- * a race session, only on a real change of driver within the same session, and only when the new driver is
- * the one planned for the next stint: anything else is left to the strategist (the planner shows the
- * mismatch). Never a stint that has started already. */
-export function autoStartStint(input: AutoStartInput): string | null {
+export interface AutoStart {
+  stintId: string;
+  /** The driver to put on that stint first, when the one in the car is not the one planned (null: keep it). */
+  setDriverUserId: string | null;
+}
+
+/** Which stint to mark as started, and with which driver, or null. Only in race mode, only in a race session,
+ * only for a driver on the roster, never for a stint that has started already. A new stint begins when the
+ * driver in the car changes, or when the same driver comes out of a timed stop (a stop that did not already
+ * start a stint through a driver change, and never for a drive-through). If the driver in the car is not the one
+ * planned for that stint, the plan is changed to match. */
+export function autoStartStint(input: AutoStartInput): AutoStart | null {
   const { now, before } = input;
   if (!input.raceMode || !now.isRace || !before) return null;
   if (before.subSessionId !== now.subSessionId || before.sessionNum !== now.sessionNum) return null;
-  if (before.driverCustId === null || now.driverCustId === null || before.driverCustId === now.driverCustId) return null;
   if (!input.userIdOfDriver) return null;
+
+  const changed = before.driverCustId !== null && now.driverCustId !== null && before.driverCustId !== now.driverCustId;
   let last = -1;
   input.stints.forEach((s, i) => {
     if (s.started) last = i;
   });
   const next = input.stints[last + 1];
-  if (!next || next.started || next.driverUserId !== input.userIdOfDriver) return null;
-  return next.id;
+  if (!next || next.started) return null;
+
+  if (!changed) {
+    // Same driver: only out of a real stop, with a stint running, and not the stop a driver change started.
+    if (!input.stop || input.stop.stall < MIN_STALL_SECONDS || last < 0) return null;
+    const startedAt = input.stints[last].startedAtMs;
+    if (startedAt !== null && input.nowMs - startedAt < (input.stop.lane + STOP_GRACE_SECONDS) * 1000) return null;
+  }
+  return { stintId: next.id, setDriverUserId: next.driverUserId === input.userIdOfDriver ? null : input.userIdOfDriver };
 }
 
 // --- pace from earlier races -----------------------------------------------------------------------
