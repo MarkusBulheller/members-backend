@@ -141,6 +141,19 @@ export class TelemetryFuelDto {
   @Max(100)
   avgPerLap: number | null;
 
+  /** Litres of the last lap and of the most a lap has taken (overlay 1.1.1 on); older apps leave them out. */
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(1000)
+  lastPerLap?: number | null;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(1000)
+  maxPerLap?: number | null;
+
   @IsOptional()
   @IsNumber()
   @Min(0)
