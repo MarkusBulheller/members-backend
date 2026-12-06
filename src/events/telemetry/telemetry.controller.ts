@@ -1,10 +1,12 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Put, Res, UseGuards } from '@nestjs/common';
+import type { Response } from 'express';
 import { TeamManage } from '../../auth/team-manage.guard.js';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { User } from '../../users/user.entity.js';
 import { UpdateTelemetryLinkDto } from './dto/update-telemetry-link.dto.js';
 import { TelemetryIngestService } from './telemetry-ingest.service.js';
+import { TelemetryStateService } from './telemetry-state.service.js';
 import { type TelemetryLink, TelemetryLinkService } from './telemetry-link.service.js';
 import { type TelemetryHistory, type TelemetryView, TelemetryReadService } from './telemetry-read.service.js';
 
@@ -20,6 +22,35 @@ export class TelemetryIngestController {
   @HttpCode(204)
   async ingest(@Headers('authorization') authorization: string | undefined, @Body() body: unknown): Promise<void> {
     await this.ingestService.ingest(authorization, body);
+  }
+}
+
+/** The latest status of the team car for a teammate's overlay app, by the same token as the ingest (no login,
+ * no cookies, no CORS: the app is not a browser). 204 without a body when there is nothing to offer. */
+@Controller('telemetry')
+export class TelemetryStateController {
+  constructor(private readonly stateService: TelemetryStateService) {}
+
+  @Get('state')
+  async get(
+    @Headers('authorization') authorization: string | undefined,
+    @Headers('if-none-match') ifNoneMatch: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<{ receivedAt: string; ageSeconds: number; state: Record<string, unknown> } | undefined> {
+    const result = await this.stateService.read(authorization);
+    res.setHeader('Cache-Control', 'no-cache');
+    if (!result) {
+      res.status(204);
+      return undefined;
+    }
+    const etag = `"${result.receivedAt.getTime()}"`;
+    res.setHeader('ETag', etag);
+    const known = (ifNoneMatch ?? '').split(',').map((tag) => tag.trim().replace(/^W\//, ''));
+    if (known.includes(etag)) {
+      res.status(304);
+      return undefined;
+    }
+    return { receivedAt: result.receivedAt.toISOString(), ageSeconds: result.ageSeconds, state: result.state };
   }
 }
 

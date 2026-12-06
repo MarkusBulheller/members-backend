@@ -49,10 +49,11 @@ import { EventChannelController } from './event-channel.controller.js';
 import { EventChannelService } from './event-channel.service.js';
 import { EventTeamTelemetryLap } from './telemetry/event-team-telemetry-lap.entity.js';
 import { EventTeamTelemetryState } from './telemetry/event-team-telemetry-state.entity.js';
-import { TelemetryController, TelemetryIngestController, TelemetryLinkController } from './telemetry/telemetry.controller.js';
+import { TelemetryController, TelemetryIngestController, TelemetryLinkController, TelemetryStateController } from './telemetry/telemetry.controller.js';
 import { TelemetryIngestService } from './telemetry/telemetry-ingest.service.js';
 import { TelemetryLinkService } from './telemetry/telemetry-link.service.js';
 import { TelemetryReadService } from './telemetry/telemetry-read.service.js';
+import { TelemetryStateService } from './telemetry/telemetry-state.service.js';
 import { TelemetryAutoStartService } from './telemetry/telemetry-auto-start.service.js';
 
 @Module({
@@ -95,6 +96,7 @@ import { TelemetryAutoStartService } from './telemetry/telemetry-auto-start.serv
     EventTeamThreadController,
     EventChannelController,
     TelemetryIngestController,
+    TelemetryStateController,
     TelemetryLinkController,
     TelemetryController,
   ],
@@ -116,6 +118,7 @@ import { TelemetryAutoStartService } from './telemetry/telemetry-auto-start.serv
     EventTeamThreadService,
     EventChannelService,
     TelemetryIngestService,
+    TelemetryStateService,
     TelemetryLinkService,
     TelemetryReadService,
     TelemetryAutoStartService,

@@ -343,6 +343,31 @@ export function aggregatePace(stints: Pick<ActualStint, 'avgLapTime' | 'cleanLap
   };
 }
 
+// --- the latest status for a teammate's overlay -----------------------------------------------------
+
+/** A stored status older than this (seconds) is not offered to the overlays any more. */
+export const OVERLAY_STATE_MAX_AGE_SECONDS = 60;
+
+export interface OverlayState {
+  receivedAt: Date;
+  /** Seconds since the server stored it, by the server's clock. */
+  ageSeconds: number;
+  /** The stored snapshot, exactly as the app sent it (without its laps). */
+  state: Record<string, unknown>;
+}
+
+/** The latest status as a teammate's overlay may read it: only when it comes from a driving reporter (the
+ * driver's own sim, so the fuel is real) and is fresh. Null otherwise. */
+export function overlayState(
+  stored: { snapshot: Record<string, unknown>; receivedAt: Date; reporterDriving: boolean } | null,
+  nowMs: number,
+): OverlayState | null {
+  if (!stored || !stored.reporterDriving) return null;
+  const ageSeconds = Math.max(0, Math.round(((nowMs - stored.receivedAt.getTime()) / 1000) * 10) / 10);
+  if (ageSeconds > OVERLAY_STATE_MAX_AGE_SECONDS) return null;
+  return { receivedAt: stored.receivedAt, ageSeconds, state: stored.snapshot };
+}
+
 // --- request rate ----------------------------------------------------------------------------------
 
 /** A token bucket per key: `burst` requests at once, refilled at `perSecond`. In memory, so per backend

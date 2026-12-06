@@ -90,6 +90,8 @@ const EXPECTED: Record<string, Kind> = {
   // --- live telemetry from the W2W Overlays desktop app ----------------------------------
   // The app has no login: it authenticates with the team's telemetry token (checked in the service).
   'TelemetryIngestController.ingest': 'PUBLIC',
+  // Teammates' apps read the latest status of the team car with the same token (checked in the service).
+  'TelemetryStateController.get': 'PUBLIC',
   // The token is a credential: admins and the team's leads.
   'TelemetryLinkController.get': lead(),
   'TelemetryLinkController.update': lead(),

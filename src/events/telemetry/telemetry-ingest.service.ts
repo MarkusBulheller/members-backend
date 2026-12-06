@@ -22,11 +22,11 @@ import { EventTeamTelemetryState } from './event-team-telemetry-state.entity.js'
 import { decideCar, RateLimiter, shouldReplaceStatus, Throttle } from './telemetry-rules.js';
 
 /** Same shape as the follow tokens: base64url, 20-64 chars. Checked before the database is touched. */
-const TOKEN_PATTERN = /^[A-Za-z0-9_-]{20,64}$/;
+export const TOKEN_PATTERN = /^[A-Za-z0-9_-]{20,64}$/;
 /** The same answer for every authentication failure, so nothing can be learned from it. */
-const UNAUTHORIZED = 'Invalid telemetry token';
+export const UNAUTHORIZED = 'Invalid telemetry token';
 /** Events that take no live data. */
-const CLOSED_STATUSES = new Set<EventStatus>([EventStatus.DRAFT, EventStatus.CANCELLED]);
+export const CLOSED_STATUSES = new Set<EventStatus>([EventStatus.DRAFT, EventStatus.CANCELLED]);
 
 export interface IngestResult {
   lapsReceived: number;
@@ -229,7 +229,7 @@ export class TelemetryIngestService implements OnModuleDestroy {
   }
 }
 
-function bearerToken(header: string | undefined): string | null {
+export function bearerToken(header: string | undefined): string | null {
   if (!header) return null;
   const match = /^Bearer\s+(\S+)$/i.exec(header.trim());
   return match ? match[1] : null;

@@ -4,6 +4,7 @@ import {
   autoStartStint,
   decideCar,
   deriveStints,
+  overlayState,
   RateLimiter,
   shouldReplaceLap,
   shouldReplaceStatus,
@@ -336,6 +337,33 @@ describe('autoStartStint', () => {
     expect(autoStartStint(sameDriverStop({ stints: justStarted }))).toBeNull();
     const longAgo = stints.map((s) => (s.id === 's1' ? { ...s, startedAtMs: NOW - 200_000 } : s));
     expect(autoStartStint(sameDriverStop({ stints: longAgo }))).not.toBeNull();
+  });
+});
+
+describe('overlayState', () => {
+  const NOW = Date.parse('2026-12-06T18:00:00Z');
+  const stored = (secondsAgo: number, reporterDriving = true) => ({
+    snapshot: { reporter: { driving: reporterDriving }, status: { fuel: { level: 40 } } },
+    receivedAt: new Date(NOW - secondsAgo * 1000),
+    reporterDriving,
+  });
+
+  it("gives the driver's fresh status with its age from the server clock", () => {
+    const result = overlayState(stored(5), NOW);
+    expect(result?.ageSeconds).toBe(5);
+    expect(result?.state).toEqual(stored(5).snapshot);
+    expect(result?.receivedAt.getTime()).toBe(NOW - 5000);
+  });
+
+  it('gives nothing for a watcher, an old status or no status', () => {
+    expect(overlayState(stored(5, false), NOW)).toBeNull();
+    expect(overlayState(stored(61), NOW)).toBeNull();
+    expect(overlayState(null, NOW)).toBeNull();
+  });
+
+  it('still gives a status exactly at the age limit, and never a negative age', () => {
+    expect(overlayState(stored(60), NOW)).not.toBeNull();
+    expect(overlayState(stored(-2), NOW)?.ageSeconds).toBe(0);
   });
 });
 
