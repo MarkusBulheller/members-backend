@@ -134,6 +134,21 @@ describe('deriveStints', () => {
     ]);
   });
 
+  it('splits at a big fuel rise even when no lap around it is flagged as a pit lap', () => {
+    const laps = [lap(1, 1), lap(2, 1), lap(3, 1), lap(4, 1, { fuelAtLineLiters: 58 }), lap(5, 1, { fuelAtLineLiters: 54 })];
+    expect(deriveStints(laps).map((s) => [s.fromLap, s.toLap])).toEqual([
+      [1, 3],
+      [4, 5],
+    ]);
+  });
+
+  it('does not split on a small fuel rise or on estimated fuel outside a stop', () => {
+    const small = [lap(1, 1), lap(2, 1), lap(3, 1, { fuelAtLineLiters: 50 }), lap(4, 1, { fuelAtLineLiters: 46 })];
+    expect(deriveStints(small)).toHaveLength(1);
+    const guessed = [lap(1, 1), lap(2, 1, { fuelSource: 'estimated' }), lap(3, 1, { fuelAtLineLiters: 58, fuelSource: 'estimated' })];
+    expect(deriveStints(guessed)).toHaveLength(1);
+  });
+
   it('keeps a trip through the pits without a refuel inside the stint and counts it', () => {
     const laps = [lap(1, 1), lap(2, 1), lap(3, 1, { pitLap: true }), lap(4, 1, { pitLap: true, fuelAtLineLiters: 40 }), lap(5, 1), lap(6, 1)];
     const [stint] = deriveStints(laps);
@@ -252,17 +267,18 @@ describe('autoStartStint', () => {
       userIdOfDriver: 'anna',
       ...over,
     });
+  const startedAgo = (ms: number) => stints.map((s) => (s.id === 's1' ? { ...s, startedAtMs: NOW - ms } : s));
 
   it('starts the next stint when the driver changes', () => {
-    expect(autoStartStint(input())).toEqual({ stintId: 's2', setDriverUserId: null, restart: false });
+    expect(autoStartStint(input())).toEqual({ action: 'start', stintId: 's2', setDriverUserId: null });
   });
 
   it('puts the driver in the car on the stint when someone else was planned', () => {
-    expect(autoStartStint(input({ userIdOfDriver: 'cleo' }))).toEqual({ stintId: 's2', setDriverUserId: 'cleo', restart: false });
+    expect(autoStartStint(input({ userIdOfDriver: 'cleo' }))).toEqual({ action: 'start', stintId: 's2', setDriverUserId: 'cleo' });
     expect(autoStartStint(input({ stints: stints.map((s) => (s.id === 's2' ? { ...s, driverUserId: null } : s)) }))).toEqual({
+      action: 'start',
       stintId: 's2',
       setDriverUserId: 'ben',
-      restart: false,
     });
   });
 
@@ -284,9 +300,9 @@ describe('autoStartStint', () => {
 
   it('never starts a stint twice and does nothing after the last stint', () => {
     expect(autoStartStint(input({ stints: stints.map((s) => ({ ...s, started: s.id !== 's3' })), userIdOfDriver: 'anna' }))).toEqual({
+      action: 'start',
       stintId: 's3',
       setDriverUserId: null,
-      restart: false,
     });
     expect(autoStartStint(input({ stints: stints.map((s) => ({ ...s, started: true })) }))).toBeNull();
   });
@@ -294,35 +310,43 @@ describe('autoStartStint', () => {
   it('starts the first stint when none has started and a driver takes over from someone else', () => {
     expect(
       autoStartStint(input({ stints: stints.map((s) => ({ ...s, started: false, startedAtMs: null })), userIdOfDriver: 'anna' })),
-    ).toEqual({ stintId: 's1', setDriverUserId: null, restart: false });
+    ).toEqual({ action: 'start', stintId: 's1', setDriverUserId: null });
   });
 
-  it('starts the next stint when the same driver comes out of a timed stop', () => {
+  it('starts the next stint when the same driver comes out of a timed stop and it is his', () => {
     expect(autoStartStint(sameDriverStop({ stints: stints.map((s) => (s.id === 's2' ? { ...s, driverUserId: 'anna' } : s)) }))).toEqual({
+      action: 'start',
       stintId: 's2',
       setDriverUserId: null,
-      restart: false,
     });
   });
 
-  it('starts the running stint over when the same driver stays in and the next stint is planned for someone else', () => {
-    expect(autoStartStint(sameDriverStop())).toEqual({ stintId: 's1', setDriverUserId: null, restart: true });
-  });
-
-  it('restarts the running stint at a stop when it was the last one planned', () => {
+  it('adds a stint for him after the running one when the same driver stays in for a later tank', () => {
+    expect(autoStartStint(sameDriverStop())).toEqual({ action: 'insert', stintId: 's1', setDriverUserId: 'anna' });
+    // also when the running stint was the last one planned
     expect(autoStartStint(sameDriverStop({ stints: stints.map((s) => ({ ...s, started: true, startedAtMs: NOW - 3_000_000 })) }))).toEqual({
+      action: 'insert',
       stintId: 's3',
-      setDriverUserId: null,
-      restart: true,
+      setDriverUserId: 'anna',
     });
   });
 
-  it('puts the driver on the next stint when neither the next stint nor the running one is his', () => {
-    expect(autoStartStint(sameDriverStop({ userIdOfDriver: 'cleo' }))).toEqual({ stintId: 's2', setDriverUserId: 'cleo', restart: false });
+  it('starts the running stint over when the stop comes in its first minutes', () => {
+    expect(autoStartStint(sameDriverStop({ stints: startedAgo(2 * 60_000) }))).toEqual({ action: 'restart', stintId: 's1', setDriverUserId: null });
+    expect(autoStartStint(sameDriverStop({ stints: startedAgo(4.9 * 60_000) }))?.action).toBe('restart');
+    expect(autoStartStint(sameDriverStop({ stints: startedAgo(5.1 * 60_000) }))?.action).toBe('insert');
   });
 
-  it('never restarts the running stint after a change of driver', () => {
-    expect(autoStartStint(input({ userIdOfDriver: 'anna' }))).toEqual({ stintId: 's2', setDriverUserId: 'anna', restart: false });
+  it('adds a stint instead of restarting when the running stint is planned for someone else', () => {
+    expect(autoStartStint(sameDriverStop({ userIdOfDriver: 'cleo', stints: startedAgo(2 * 60_000) }))).toEqual({
+      action: 'insert',
+      stintId: 's1',
+      setDriverUserId: 'cleo',
+    });
+  });
+
+  it('never restarts or inserts after a change of driver: the next stint gets the new driver', () => {
+    expect(autoStartStint(input({ userIdOfDriver: 'anna' }))).toEqual({ action: 'start', stintId: 's2', setDriverUserId: 'anna' });
     expect(autoStartStint(input({ userIdOfDriver: 'anna', stints: stints.map((s) => ({ ...s, started: true })) }))).toBeNull();
   });
 
@@ -332,11 +356,9 @@ describe('autoStartStint', () => {
     expect(autoStartStint(sameDriverStop({ stints: stints.map((s) => ({ ...s, started: false, startedAtMs: null })) }))).toBeNull();
   });
 
-  it('does not start a second stint for the stop a driver change already started one in', () => {
-    const justStarted = stints.map((s) => (s.id === 's1' ? { ...s, startedAtMs: NOW - 30_000 } : s));
-    expect(autoStartStint(sameDriverStop({ stints: justStarted }))).toBeNull();
-    const longAgo = stints.map((s) => (s.id === 's1' ? { ...s, startedAtMs: NOW - 200_000 } : s));
-    expect(autoStartStint(sameDriverStop({ stints: longAgo }))).not.toBeNull();
+  it('does not act a second time for the stop a driver change already started a stint in', () => {
+    expect(autoStartStint(sameDriverStop({ stints: startedAgo(30_000) }))).toBeNull();
+    expect(autoStartStint(sameDriverStop({ stints: startedAgo(200_000) }))).not.toBeNull();
   });
 });
 

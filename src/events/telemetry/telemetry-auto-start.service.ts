@@ -16,10 +16,11 @@ interface StoredSnapshot {
 }
 
 /** The automatic "Start now": in race mode, when the driver in the car changes, or the same driver comes out of
- * a timed stop, the next stint is marked as started (exactly like pressing Start now), or the running one is
- * started over when the same driver stays in and the next stint is planned for someone else. If the driver in the
- * car is not the one planned for the stint that starts, the plan gets the driver who is. The plan page then
- * recalculates the stints still to come from that new start (with the live numbers, when they are on). */
+ * a timed stop, the next stint is marked as started (exactly like pressing Start now). When the same driver stays
+ * in and the next stint is someone else's, the running stint is started over if the stop is in its first minutes,
+ * and otherwise a stint for him is added after it. If another driver than planned gets in, the plan gets the driver
+ * who did. The plan page then recalculates the stints still to come from that new start (with the live numbers,
+ * when they are on). */
 @Injectable()
 export class TelemetryAutoStartService implements TelemetryListener, OnModuleInit {
   private readonly logger = new Logger(TelemetryAutoStartService.name);
@@ -92,11 +93,24 @@ export class TelemetryAutoStartService implements TelemetryListener, OnModuleIni
       );
       return;
     }
-    if (start.setDriverUserId) {
+    let target = start.stintId;
+    if (start.action === 'insert') {
+      // The driver does another tank: a stint for him goes right after the running one (same tyre work and
+      // length as that one), the stints behind it move back.
+      const running = stints.find((s) => s.id === start.stintId);
+      const created = await this.stintsService.create(input.eventId, input.teamId, {
+        driverUserId: start.setDriverUserId,
+        durationMinutes: running?.durationMinutes != null ? Number(running.durationMinutes) : null,
+        ...(running?.tyresChanged != null ? { tyresChanged: running.tyresChanged } : {}),
+      });
+      await this.stintsService.moveTo(input.eventId, input.teamId, created.id, stints.findIndex((s) => s.id === start.stintId) + 1);
+      target = created.id;
+    } else if (start.setDriverUserId) {
       await this.stintsService.update(input.eventId, input.teamId, start.stintId, { driverUserId: start.setDriverUserId });
     }
     // restart = always "now", never a toggle that could clear it.
-    await this.stintsService.toggleStartNow(input.eventId, input.teamId, start.stintId, undefined, true);
-    this.logger.log(`${start.restart ? 'Restarted the running stint' : 'Started the next stint'} of team ${input.teamId} automatically (${driverChanged ? 'driver change' : 'stop'})`);
+    await this.stintsService.toggleStartNow(input.eventId, input.teamId, target, undefined, true);
+    const did = start.action === 'insert' ? 'Added a stint after the running one and started it' : start.action === 'restart' ? 'Restarted the running stint' : 'Started the next stint';
+    this.logger.log(`${did} of team ${input.teamId} automatically (${driverChanged ? 'driver change' : 'stop'})`);
   }
 }

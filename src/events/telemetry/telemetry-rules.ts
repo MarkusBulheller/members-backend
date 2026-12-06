@@ -176,8 +176,22 @@ function refuelStarts(ordered: TelemetryLapRow[], byLap: Map<number, TelemetryLa
       else if (after) starts.add(after.lap);
     }
   }
+  // A refuel outside any pit lap (the pit flag missed the stop, e.g. the lap data around it is incomplete): the
+  // tank filled between two real readings of the same driver. Real readings only, and a clearly bigger jump than
+  // the noise of a refuel check.
+  for (const lap of ordered) {
+    const previous = byLap.get(lap.lap - 1);
+    if (!previous || lap.pitLap || previous.pitLap || starts.has(lap.lap)) continue;
+    if (lap.fuelSource !== 'real' || previous.fuelSource !== 'real') continue;
+    if (lap.fuelAtLineLiters === null || previous.fuelAtLineLiters === null) continue;
+    if (!sameDriver(previous, lap)) continue;
+    if (lap.fuelAtLineLiters - previous.fuelAtLineLiters >= UNFLAGGED_REFUEL_MIN_LITERS) starts.add(lap.lap);
+  }
   return starts;
 }
+
+/** Outside a pit run only a big rise in the tank counts as a refuel. */
+const UNFLAGGED_REFUEL_MIN_LITERS = 5;
 
 /** Splits the laps of one race into the stints that were actually driven: a new stint starts whenever the
  * driver changes or the car is refuelled at a stop, so a driver who goes straight back out is on a new stint,
@@ -247,6 +261,9 @@ const MIN_STALL_SECONDS = 2;
 /** After a stop that a stint was started in, this much longer than the pit lane time must pass before another
  * stint may be started by a stop. */
 const STOP_GRACE_SECONDS = 20;
+/** A stop in the first minutes of a stint is a correction of that stint (it is started over); a later stop
+ * with the same driver is the end of a tank, so a new stint is added. */
+const EARLY_STOP_SECONDS = 5 * 60;
 
 export interface AutoStartInput {
   raceMode: boolean;
@@ -263,20 +280,22 @@ export interface AutoStartInput {
 }
 
 export interface AutoStart {
+  /** start: the next stint is started. restart: the running stint is started over. insert: a new stint for the
+   * driver is added after the running one and started (`stintId` is the running one). */
+  action: 'start' | 'restart' | 'insert';
   stintId: string;
-  /** The driver to put on that stint first, when the one in the car is not the one planned (null: keep it). */
+  /** The driver to put on the stint that starts, when the one in the car is not the one planned (null: keep it).
+   * For an insert it is the driver of the new stint. */
   setDriverUserId: string | null;
-  /** True when the stint that is running is started over (the driver stayed in and the next stint is not his),
-   * false when the next stint is started. */
-  restart: boolean;
 }
 
 /** What a driver change or a timed stop does to the plan, or null. Only in race mode, only in a race session,
- * only for a driver on the roster. The next stint is started when its planned driver is the one in the car (or
- * when someone else is, in which case the plan gets the driver who is). When the same driver stays in and the
- * next stint is planned for someone else, the stint that is running is started over instead. A new stint begins
- * when the driver in the car changes, or when the same driver comes out of a timed stop (a stop that did not
- * already start a stint through a driver change, and never for a drive-through). */
+ * only for a driver on the roster. The next stint is started when its planned driver is the one in the car (or,
+ * after a change of driver, when someone else is: the plan then gets the driver who is). When the same driver
+ * stays in and the next stint is not his: in the first minutes of the running stint it is started over, later
+ * a stint for him is added after the running one. A new stint begins when the driver in the car changes, or when
+ * the same driver comes out of a timed stop (a stop that did not already start a stint through a driver change,
+ * and never for a drive-through). */
 export function autoStartStint(input: AutoStartInput): AutoStart | null {
   const { now, before } = input;
   if (!input.raceMode || !now.isRace || !before) return null;
@@ -298,13 +317,15 @@ export function autoStartStint(input: AutoStartInput): AutoStart | null {
   }
 
   if (next && !next.started && next.driverUserId === input.userIdOfDriver) {
-    return { stintId: next.id, setDriverUserId: null, restart: false };
+    return { action: 'start', stintId: next.id, setDriverUserId: null };
   }
-  if (!changed && current && current.driverUserId === input.userIdOfDriver) {
-    return { stintId: current.id, setDriverUserId: null, restart: true };
+  if (!changed && current) {
+    const early = current.startedAtMs !== null && input.nowMs - current.startedAtMs < EARLY_STOP_SECONDS * 1000;
+    if (early && current.driverUserId === input.userIdOfDriver) return { action: 'restart', stintId: current.id, setDriverUserId: null };
+    return { action: 'insert', stintId: current.id, setDriverUserId: input.userIdOfDriver };
   }
   if (!next || next.started) return null;
-  return { stintId: next.id, setDriverUserId: input.userIdOfDriver, restart: false };
+  return { action: 'start', stintId: next.id, setDriverUserId: input.userIdOfDriver };
 }
 
 // --- pace from earlier races -----------------------------------------------------------------------
