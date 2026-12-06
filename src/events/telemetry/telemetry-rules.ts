@@ -266,13 +266,17 @@ export interface AutoStart {
   stintId: string;
   /** The driver to put on that stint first, when the one in the car is not the one planned (null: keep it). */
   setDriverUserId: string | null;
+  /** True when the stint that is running is started over (the driver stayed in and the next stint is not his),
+   * false when the next stint is started. */
+  restart: boolean;
 }
 
-/** Which stint to mark as started, and with which driver, or null. Only in race mode, only in a race session,
- * only for a driver on the roster, never for a stint that has started already. A new stint begins when the
- * driver in the car changes, or when the same driver comes out of a timed stop (a stop that did not already
- * start a stint through a driver change, and never for a drive-through). If the driver in the car is not the one
- * planned for that stint, the plan is changed to match. */
+/** What a driver change or a timed stop does to the plan, or null. Only in race mode, only in a race session,
+ * only for a driver on the roster. The next stint is started when its planned driver is the one in the car (or
+ * when someone else is, in which case the plan gets the driver who is). When the same driver stays in and the
+ * next stint is planned for someone else, the stint that is running is started over instead. A new stint begins
+ * when the driver in the car changes, or when the same driver comes out of a timed stop (a stop that did not
+ * already start a stint through a driver change, and never for a drive-through). */
 export function autoStartStint(input: AutoStartInput): AutoStart | null {
   const { now, before } = input;
   if (!input.raceMode || !now.isRace || !before) return null;
@@ -284,16 +288,23 @@ export function autoStartStint(input: AutoStartInput): AutoStart | null {
   input.stints.forEach((s, i) => {
     if (s.started) last = i;
   });
+  const current = last >= 0 ? input.stints[last] : null;
   const next = input.stints[last + 1];
-  if (!next || next.started) return null;
 
   if (!changed) {
     // Same driver: only out of a real stop, with a stint running, and not the stop a driver change started.
-    if (!input.stop || input.stop.stall < MIN_STALL_SECONDS || last < 0) return null;
-    const startedAt = input.stints[last].startedAtMs;
-    if (startedAt !== null && input.nowMs - startedAt < (input.stop.lane + STOP_GRACE_SECONDS) * 1000) return null;
+    if (!input.stop || input.stop.stall < MIN_STALL_SECONDS || !current) return null;
+    if (current.startedAtMs !== null && input.nowMs - current.startedAtMs < (input.stop.lane + STOP_GRACE_SECONDS) * 1000) return null;
   }
-  return { stintId: next.id, setDriverUserId: next.driverUserId === input.userIdOfDriver ? null : input.userIdOfDriver };
+
+  if (next && !next.started && next.driverUserId === input.userIdOfDriver) {
+    return { stintId: next.id, setDriverUserId: null, restart: false };
+  }
+  if (!changed && current && current.driverUserId === input.userIdOfDriver) {
+    return { stintId: current.id, setDriverUserId: null, restart: true };
+  }
+  if (!next || next.started) return null;
+  return { stintId: next.id, setDriverUserId: input.userIdOfDriver, restart: false };
 }
 
 // --- pace from earlier races -----------------------------------------------------------------------
