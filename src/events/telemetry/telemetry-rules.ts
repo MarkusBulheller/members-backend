@@ -364,6 +364,69 @@ export function aggregatePace(stints: Pick<ActualStint, 'avgLapTime' | 'cleanLap
   };
 }
 
+// --- the end of the race -------------------------------------------------------------------------------
+
+/** What the server remembers about the end of a team's race (stored with the status). */
+export interface RaceEnd {
+  subSessionId: number;
+  sessionNum: number;
+  /** Session clock when the race clock was first seen at zero, and the lap the car was on then. */
+  clockOutSessionTime: number;
+  clockOutLap: number;
+  /** Set once the car is past its finish: from then on the team's live data is ignored. */
+  finishedAt: string | null;
+}
+
+export interface RaceEndInput {
+  subSessionId: number;
+  sessionNum: number;
+  isRace: boolean;
+  sessionTime: number;
+  timeRemain: number | null;
+  lapsTotal: number | null;
+  /** The lap the car is on. */
+  lap: number;
+  bestLapTime: number | null;
+  lastLapTime: number | null;
+}
+
+/** A lap time to wait with when the app has none yet. */
+const FALLBACK_LAP_SECONDS = 180;
+
+/** Decides whether a post comes after the team's race is over, and what to remember. The race is over when:
+ * - a lap-limited race: the car is past the last lap;
+ * - a timed race: after the clock ran out, the car has started a second lap (the lap it was on can end with
+ *   the white flag, the next one always with the chequered flag), or the clock ran out so long ago that the
+ *   car would have finished even with a slow last lap (2.5 laps, at least 5 minutes): it is in the garage.
+ * The post that shows the end is still stored (its laps are the last of the race); everything after it is
+ * ignored, from any session, until a race starts in another race instance (a new race with the same team). */
+export function raceEndStep(prev: RaceEnd | null, input: RaceEndInput, now: Date): { ignore: boolean; next: RaceEnd | null } {
+  let current = prev;
+  if (current?.finishedAt) {
+    if (!(input.isRace && input.subSessionId !== current.subSessionId)) return { ignore: true, next: current };
+    current = null;
+  }
+  if (!input.isRace) return { ignore: false, next: current };
+  if (current && (current.subSessionId !== input.subSessionId || current.sessionNum !== input.sessionNum)) current = null;
+
+  if (!current && input.timeRemain !== null && input.timeRemain <= 0) {
+    current = { subSessionId: input.subSessionId, sessionNum: input.sessionNum, clockOutSessionTime: input.sessionTime, clockOutLap: input.lap, finishedAt: null };
+  }
+  const lapSeconds = input.bestLapTime ?? input.lastLapTime ?? FALLBACK_LAP_SECONDS;
+  const lapsDone = input.lapsTotal !== null && input.lapsTotal > 0 && input.lap > input.lapsTotal;
+  const timeDone =
+    current !== null &&
+    (input.lap >= current.clockOutLap + 2 || input.sessionTime - current.clockOutSessionTime > Math.max(300, 2.5 * lapSeconds));
+  if (!lapsDone && !timeDone) return { ignore: false, next: current };
+  return {
+    ignore: false,
+    next: {
+      ...(current ?? { subSessionId: input.subSessionId, sessionNum: input.sessionNum, clockOutSessionTime: input.sessionTime, clockOutLap: input.lap }),
+      finishedAt: now.toISOString(),
+    },
+  };
+}
+
 // --- the latest status for a teammate's overlay -----------------------------------------------------
 
 /** A stored status older than this (seconds) is not offered to the overlays any more. */

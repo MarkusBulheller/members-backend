@@ -1,5 +1,6 @@
 import { Column, Entity, JoinColumn, OneToOne, PrimaryColumn, type Relation } from 'typeorm';
 import { EventTeam } from '../event-team.entity.js';
+import type { RaceEnd } from './telemetry-rules.js';
 
 /** The latest live status of a team's car (one row per event team), plus which car the team's data is
  * about in the current race instance. */
@@ -34,4 +35,9 @@ export class EventTeamTelemetryState {
 
   @Column({ name: 'car_set_by_driver', type: 'boolean', default: false })
   carSetByDriver: boolean;
+
+  /** When the race clock ran out and whether the race is over (see raceEndStep); after the finish the team's
+   * live data is ignored. */
+  @Column({ name: 'race_end', type: 'jsonb', nullable: true })
+  raceEnd: RaceEnd | null;
 }

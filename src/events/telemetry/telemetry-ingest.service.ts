@@ -19,7 +19,7 @@ import { TeamPlanEventsService } from '../team-plan-events.service.js';
 import { TelemetryIngestDto, TelemetryLapDto } from './dto/telemetry-ingest.dto.js';
 import { EventTeamTelemetryLap } from './event-team-telemetry-lap.entity.js';
 import { EventTeamTelemetryState } from './event-team-telemetry-state.entity.js';
-import { decideCar, RateLimiter, shouldReplaceStatus, Throttle } from './telemetry-rules.js';
+import { decideCar, raceEndStep, RateLimiter, shouldReplaceStatus, Throttle } from './telemetry-rules.js';
 
 /** Same shape as the follow tokens: base64url, 20-64 chars. Checked before the database is touched. */
 export const TOKEN_PATTERN = /^[A-Za-z0-9_-]{20,64}$/;
@@ -31,6 +31,8 @@ export const CLOSED_STATUSES = new Set<EventStatus>([EventStatus.DRAFT, EventSta
 export interface IngestResult {
   lapsReceived: number;
   lapsSkipped: number;
+  /** The team's race is over: this post was ignored (or it showed the finish and was the last one stored). */
+  raceOver: boolean;
 }
 
 /** Hook for what else should happen when a team's live data arrives (the automatic "Start now"). */
@@ -100,24 +102,51 @@ export class TelemetryIngestService implements OnModuleDestroy {
       laps.push(lap);
     }
 
-    const previousSnapshot = await this.store(team.id, dto, laps);
+    const stored = await this.store(team.id, dto, laps);
+    // Still a 2xx: the app drops what it sent and keeps going, nothing is stored or started any more.
+    if (stored.ignored) return { lapsReceived: 0, lapsSkipped: lapsSkipped + laps.length, raceOver: true };
+    const previousSnapshot = stored.previousSnapshot;
     this.notices.call(`${team.eventId}|${team.id}`);
-    if (this.listener) {
+    if (stored.finished) {
+      this.logger.log(`The race of team ${team.id} is over: its live data is ignored from now on`);
+    } else if (this.listener) {
       // Never fails the ingest: the data is stored, the app must get its 2xx.
       await this.listener
         .onTelemetry({ eventId: team.eventId, teamId: team.id, dto, previousSnapshot })
         .catch((err: unknown) => this.logger.warn(`Telemetry listener failed: ${err instanceof Error ? err.message : String(err)}`));
     }
-    return { lapsReceived: laps.length, lapsSkipped };
+    return { lapsReceived: laps.length, lapsSkipped, raceOver: stored.finished };
   }
 
   /** Checks the car, stores the laps and the status in one transaction. Returns the status that was stored
-   * before (for the listener). */
-  private async store(teamId: string, dto: TelemetryIngestDto, laps: TelemetryLapDto[]): Promise<Record<string, unknown> | null> {
+   * before (for the listener), or that the post was ignored because the race is over. */
+  private async store(
+    teamId: string,
+    dto: TelemetryIngestDto,
+    laps: TelemetryLapDto[],
+  ): Promise<{ ignored: boolean; finished: boolean; previousSnapshot: Record<string, unknown> | null }> {
     return this.dataSource.transaction(async (manager) => {
       const stateRepo = manager.getRepository(EventTeamTelemetryState);
       const state = await stateRepo.findOne({ where: { eventTeamId: teamId }, lock: { mode: 'pessimistic_write' } });
       const now = new Date();
+
+      const raceEnd = raceEndStep(
+        state?.raceEnd ?? null,
+        {
+          subSessionId: dto.session.subSessionId,
+          sessionNum: dto.session.sessionNum,
+          isRace: dto.session.isRace,
+          sessionTime: dto.session.sessionTime,
+          timeRemain: dto.session.timeRemain ?? null,
+          lapsTotal: dto.session.lapsTotal ?? null,
+          lap: dto.status.lap,
+          bestLapTime: dto.status.bestLapTime ?? null,
+          lastLapTime: dto.status.lastLapTime ?? null,
+        },
+        now,
+      );
+      if (raceEnd.ignore) return { ignored: true, finished: true, previousSnapshot: state?.snapshot ?? null };
+      const finished = Boolean(raceEnd.next?.finishedAt) && raceEnd.next?.finishedAt !== state?.raceEnd?.finishedAt;
 
       const anchor =
         state && state.carSubsessionId !== null && state.carIdx !== null
@@ -162,10 +191,11 @@ export class TelemetryIngestService implements OnModuleDestroy {
           carSubsessionId: String(dto.session.subSessionId),
           carIdx: dto.car.carIdx,
           carSetByDriver,
+          raceEnd: raceEnd.next,
         }) as Parameters<typeof stateRepo.upsert>[0],
         ['eventTeamId'],
       );
-      return state?.snapshot ?? null;
+      return { ignored: false, finished, previousSnapshot: state?.snapshot ?? null };
     });
   }
 

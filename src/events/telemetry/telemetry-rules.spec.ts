@@ -4,6 +4,8 @@ import {
   autoStartStint,
   decideCar,
   deriveStints,
+  raceEndStep,
+  type RaceEndInput,
   overlayState,
   RateLimiter,
   shouldReplaceLap,
@@ -359,6 +361,72 @@ describe('autoStartStint', () => {
   it('does not act a second time for the stop a driver change already started a stint in', () => {
     expect(autoStartStint(sameDriverStop({ stints: startedAgo(30_000) }))).toBeNull();
     expect(autoStartStint(sameDriverStop({ stints: startedAgo(200_000) }))).not.toBeNull();
+  });
+});
+
+describe('raceEndStep', () => {
+  const NOW = new Date('2026-12-10T20:00:00Z');
+  const race = (extra: Partial<RaceEndInput> = {}): RaceEndInput => ({
+    subSessionId: 500,
+    sessionNum: 2,
+    isRace: true,
+    sessionTime: 10_000,
+    timeRemain: 600,
+    lapsTotal: null,
+    lap: 80,
+    bestLapTime: 120,
+    lastLapTime: 121,
+    ...extra,
+  });
+
+  it('keeps taking data while the clock runs', () => {
+    expect(raceEndStep(null, race(), NOW)).toEqual({ ignore: false, next: null });
+  });
+
+  it('remembers when the clock ran out and still takes the last laps', () => {
+    const out = raceEndStep(null, race({ timeRemain: 0, lap: 85 }), NOW);
+    expect(out).toEqual({ ignore: false, next: { subSessionId: 500, sessionNum: 2, clockOutSessionTime: 10_000, clockOutLap: 85, finishedAt: null } });
+    // the white flag lap after it
+    const white = raceEndStep(out.next, race({ timeRemain: 0, lap: 86, sessionTime: 10_100 }), NOW);
+    expect(white.ignore).toBe(false);
+    expect(white.next?.finishedAt).toBeNull();
+  });
+
+  it('ends the race when the car starts a second lap after the clock ran out, then ignores everything', () => {
+    const clockOut = raceEndStep(null, race({ timeRemain: 0, lap: 85 }), NOW).next;
+    const end = raceEndStep(clockOut, race({ timeRemain: 0, lap: 87, sessionTime: 10_200 }), NOW);
+    expect(end.ignore).toBe(false); // the post that shows the finish is still stored
+    expect(end.next?.finishedAt).toBe(NOW.toISOString());
+    expect(raceEndStep(end.next, race({ timeRemain: 0, lap: 87, sessionTime: 10_300 }), NOW).ignore).toBe(true);
+    // a practice or another session afterwards: ignored too
+    expect(raceEndStep(end.next, race({ isRace: false, sessionNum: 3 }), NOW).ignore).toBe(true);
+    expect(raceEndStep(end.next, race({ isRace: false, subSessionId: 900 }), NOW).ignore).toBe(true);
+  });
+
+  it('ends the race when the car stays off track long after the clock ran out (garage)', () => {
+    const clockOut = raceEndStep(null, race({ timeRemain: 0, lap: 85 }), NOW).next;
+    // 2.5 laps of 120 s = 300 s
+    expect(raceEndStep(clockOut, race({ timeRemain: 0, lap: 86, sessionTime: 10_290 }), NOW).next?.finishedAt).toBeNull();
+    expect(raceEndStep(clockOut, race({ timeRemain: 0, lap: 86, sessionTime: 10_310 }), NOW).next?.finishedAt).toBe(NOW.toISOString());
+  });
+
+  it('waits longer with slow laps', () => {
+    const clockOut = raceEndStep(null, race({ timeRemain: 0, lap: 85, bestLapTime: 480 }), NOW).next;
+    expect(raceEndStep(clockOut, race({ timeRemain: 0, lap: 86, sessionTime: 11_000, bestLapTime: 480 }), NOW).next?.finishedAt).toBeNull();
+  });
+
+  it('ends a lap-limited race after the last lap', () => {
+    expect(raceEndStep(null, race({ timeRemain: null, lapsTotal: 30, lap: 30 }), NOW).next).toBeNull();
+    expect(raceEndStep(null, race({ timeRemain: null, lapsTotal: 30, lap: 31 }), NOW).next?.finishedAt).toBe(NOW.toISOString());
+  });
+
+  it('takes data again when a new race starts in another race instance', () => {
+    const over = { subSessionId: 500, sessionNum: 2, clockOutSessionTime: 10_000, clockOutLap: 85, finishedAt: NOW.toISOString() };
+    expect(raceEndStep(over, race({ subSessionId: 900, timeRemain: 3600, lap: 1 }), NOW)).toEqual({ ignore: false, next: null });
+  });
+
+  it('pays no attention to practice and qualifying', () => {
+    expect(raceEndStep(null, race({ isRace: false, timeRemain: 0 }), NOW)).toEqual({ ignore: false, next: null });
   });
 });
 

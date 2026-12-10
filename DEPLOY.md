@@ -297,6 +297,8 @@ CREATE TABLE IF NOT EXISTS event_team_telemetry_state (
   car_idx integer NULL,
   car_set_by_driver boolean NOT NULL DEFAULT false
 );
+-- When the race clock ran out and whether the race is over: after the finish the live data is ignored.
+ALTER TABLE event_team_telemetry_state ADD COLUMN IF NOT EXISTS race_end jsonb NULL;
 ```
 
 ## Step 5. Restart the backend
