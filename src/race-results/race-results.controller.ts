@@ -38,6 +38,13 @@ export class RaceResultsController {
   }
 
   /** The class position chart with stints and stops, from the live laps of that race (`story` null without them). */
+  /** Stint by stint and driver by driver from the live laps: pace, consistency and fuel (`report` null without
+   * them). Members only: there is no share-link version. */
+  @Get(':id/stint-report')
+  async stintReport(@Param('id', ParseUUIDPipe) id: string) {
+    return { report: await this.raceStoryService.stintReportByResultId(id) };
+  }
+
   @Get(':id/story')
   async story(@Param('id', ParseUUIDPipe) id: string) {
     return { story: await this.raceStoryService.byResultId(id) };

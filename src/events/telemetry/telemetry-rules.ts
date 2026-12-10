@@ -112,6 +112,14 @@ function median(values: number[]): number {
 
 const round = (n: number, digits: number) => Math.round(n * 10 ** digits) / 10 ** digits;
 
+/** The clean lap times of one stint: no pit lap, not the race's first lap, and within 107% of the stint's
+ * median (drops yellows and incidents). The same rule everywhere a stint's pace is shown. */
+export function cleanLapTimes(stintLaps: TelemetryLapRow[]): number[] {
+  const timed = stintLaps.filter((l) => !l.pitLap && l.lap > 1 && l.lapTimeSeconds !== null).map((l) => l.lapTimeSeconds as number);
+  const limit = timed.length > 0 ? median(timed) * CLEAN_LAP_FACTOR : 0;
+  return timed.filter((t) => t <= limit);
+}
+
 /** Litres used on each lap of a stint, from the fuel at the line of the lap before and this one. Only laps
  * that are not pit laps (no refuel in them) and where the tank went down. `source` picks which readings
  * count: real ones only, or any. */
@@ -212,9 +220,7 @@ export function deriveStints(laps: TelemetryLapRow[]): ActualStint[] {
     const first = stintLaps[0];
     const last = stintLaps[stintLaps.length - 1];
 
-    const timed = stintLaps.filter((l) => !l.pitLap && l.lap > 1 && l.lapTimeSeconds !== null).map((l) => l.lapTimeSeconds as number);
-    const limit = timed.length > 0 ? median(timed) * CLEAN_LAP_FACTOR : 0;
-    const clean = timed.filter((t) => t <= limit);
+    const clean = cleanLapTimes(stintLaps);
 
     let fuelPerLapSource: FuelSource | null = 'real';
     let uses = fuelUses(stintLaps, byLap, 'real');
