@@ -7,6 +7,7 @@ import { DriversModule } from '../drivers/drivers.module.js';
 import { EventTeam } from '../events/event-team.entity.js';
 import { Event } from '../events/event.entity.js';
 import { EventsModule } from '../events/events.module.js';
+import { EventTeamTelemetryLap } from '../events/telemetry/event-team-telemetry-lap.entity.js';
 import { IracingTeam } from '../iracing/iracing-team.entity.js';
 import { IracingModule } from '../iracing/iracing.module.js';
 import { TracksModule } from '../tracks/tracks.module.js';
@@ -19,12 +20,13 @@ import { RaceReportController } from './race-report.controller.js';
 import { RaceReportService } from './race-report.service.js';
 import { RaceResultsController } from './race-results.controller.js';
 import { RaceResultsService } from './race-results.service.js';
+import { RaceStoryService } from './race-story.service.js';
 import { RaceSummaryDmService } from './race-summary-dm.service.js';
 import { ResultEventLinkService } from './result-event-link.service.js';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([RaceResult, RaceResultDriverStint, RaceResultLap, IracingTeam, Event, EventTeam, DriverProfile, User]),
+    TypeOrmModule.forFeature([RaceResult, RaceResultDriverStint, RaceResultLap, IracingTeam, Event, EventTeam, DriverProfile, User, EventTeamTelemetryLap]),
     IracingModule,
     DriversModule,
     CarsModule,
@@ -33,7 +35,7 @@ import { ResultEventLinkService } from './result-event-link.service.js';
     DiscordBotModule,
   ],
   controllers: [RaceResultsController, RaceReportController, PublicRaceResultsController],
-  providers: [RaceResultsService, ResultEventLinkService, RaceSummaryDmService, RaceReportService],
+  providers: [RaceResultsService, ResultEventLinkService, RaceSummaryDmService, RaceReportService, RaceStoryService],
   exports: [RaceResultsService],
 })
 export class RaceResultsModule {}

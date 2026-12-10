@@ -1,5 +1,6 @@
 import { Controller, DefaultValuePipe, Get, Param, ParseIntPipe, Query } from '@nestjs/common';
 import { RaceResultsService } from './race-results.service.js';
+import { RaceStoryService } from './race-story.service.js';
 
 /** Deliberately unguarded. /shared/:token: a race result only becomes reachable there once an
  * admin explicitly generates a share link for it (RaceResultsController.share()); every other
@@ -13,11 +14,21 @@ import { RaceResultsService } from './race-results.service.js';
  * surface. */
 @Controller('race-results')
 export class PublicRaceResultsController {
-  constructor(private readonly raceResultsService: RaceResultsService) {}
+  constructor(
+    private readonly raceResultsService: RaceResultsService,
+    private readonly raceStoryService: RaceStoryService,
+  ) {}
 
   @Get('shared/:token')
   findByShareToken(@Param('token') token: string) {
     return this.raceResultsService.findByShareTokenOrThrow(token);
+  }
+
+  /** The race story of a shared result: the chart only (class place per lap, stints, stops), no lap times or
+   * fuel. Reachable only with the share token, like the result itself. */
+  @Get('shared/:token/story')
+  async sharedStory(@Param('token') token: string) {
+    return { story: await this.raceStoryService.byShareToken(token) };
   }
 
   @Get('public/recent')

@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 import { Role } from '../common/enums/role.enum.js';
@@ -7,11 +7,15 @@ import { RolesGuard } from '../common/guards/roles.guard.js';
 import { User } from '../users/user.entity.js';
 import { LookupRaceResultDto } from './dto/lookup-race-result.dto.js';
 import { RaceResultsService } from './race-results.service.js';
+import { RaceStoryService } from './race-story.service.js';
 
 @Controller('race-results')
 @UseGuards(JwtAuthGuard)
 export class RaceResultsController {
-  constructor(private readonly raceResultsService: RaceResultsService) {}
+  constructor(
+    private readonly raceResultsService: RaceResultsService,
+    private readonly raceStoryService: RaceStoryService,
+  ) {}
 
   @Get()
   findAll() {
@@ -31,6 +35,12 @@ export class RaceResultsController {
   @Get('by-track/:trackId')
   findByTrack(@Param('trackId') trackId: string) {
     return this.raceResultsService.findByTrackId(trackId);
+  }
+
+  /** The class position chart with stints and stops, from the live laps of that race (`story` null without them). */
+  @Get(':id/story')
+  async story(@Param('id', ParseUUIDPipe) id: string) {
+    return { story: await this.raceStoryService.byResultId(id) };
   }
 
   @Get(':id')
