@@ -9,6 +9,7 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { AchievementAward } from '../achievements/achievement-award.entity.js';
+import type { IracingOwnedContent, ManualOwnedContent } from '../owned-content/owned-content.rules.js';
 
 @Entity('driver_profiles')
 export class DriverProfile {
@@ -66,6 +67,15 @@ export class DriverProfile {
    * app's signal that the member needs to click "Re-link" again. */
   @Column({ name: 'iracing_refresh_token', type: 'varchar', nullable: true, select: false })
   iracingRefreshToken: string | null;
+
+  /** The cars and tracks the member owns, from their iRacing account (link + weekly refresh). Only admins and
+   * team leads may see what a member owns, so `select: false` keeps it out of every normal answer. */
+  @Column({ name: 'iracing_owned_content', type: 'jsonb', nullable: true, select: false })
+  iracingOwnedContent: IracingOwnedContent | null;
+
+  /** Our cars and tracks the member ticked as owned by hand (null: never ticked anything). Same privacy. */
+  @Column({ name: 'manual_owned_content', type: 'jsonb', nullable: true, select: false })
+  manualOwnedContent: ManualOwnedContent | null;
 
   @Column({ name: 'iracing_stats_synced_at', type: 'timestamptz', nullable: true })
   iracingStatsSyncedAt: Date | null;

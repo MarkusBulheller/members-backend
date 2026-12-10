@@ -30,6 +30,8 @@ function build({ event, forecast }: Setup = {}) {
           iracingSeasonId: null,
           iracingRaceWeekNum: null,
           timeslots: [{ id: 'ts1', startsAt: START }],
+          trackId: 'track1',
+          track: { id: 'track1', name: 'Spa' },
           ...event,
         };
   const team = (id: string, name: string) => ({
@@ -72,8 +74,19 @@ function build({ event, forecast }: Setup = {}) {
       { id: 'p2', userId: 'u2', displayName: 'Dos', iracingName: 'Dos iR', iracingCustomerId: '1002', maxSuccessiveStints: null, startingDriver: false, nightDriver: true },
     ]),
     users: repo([{ id: 'u3', discordGlobalName: null, discordUsername: 'tres' }]),
-    cars: repo([{ id: 'car1', tankCapacityLiters: '100.00' }]),
+    cars: repo([{ id: 'car1', name: 'BMW M4 GT3', tankCapacityLiters: '100.00' }]),
     roster: repo([{ teamId: 500, custId: 1001 }]),
+    // u1 leads Team One
+    leads: { find: vi.fn(({ where }: { where: { userId: string } }) => Promise.resolve(where.userId === 'u1' ? [{ eventTeamId: 't1' }] : [])) },
+  };
+  // Una owns the track but not the car; nothing is known about Dos.
+  const owned = {
+    statusesForUsers: vi.fn().mockResolvedValue(
+      new Map([
+        ['u1', new Map([['track1', 'OWNED'], ['car1', 'NOT_OWNED']])],
+        ['u2', new Map([['track1', 'UNKNOWN'], ['car1', 'UNKNOWN']])],
+      ]),
+    ),
   };
   const series = { getWeatherForecast: vi.fn(forecast ?? (() => Promise.resolve([]))) };
   const service = new ReadinessService(
@@ -88,12 +101,40 @@ function build({ event, forecast }: Setup = {}) {
     repos.users as never,
     repos.cars as never,
     repos.roster as never,
+    repos.leads as never,
     series as never,
+    owned as never,
   );
-  return { service, repos, series };
+  return { service, repos, series, owned };
 }
 
 describe('ReadinessService.getReadiness', () => {
+  it('warns about drivers who do not own the track or the car (admin sees it)', async () => {
+    const { service } = build();
+    const result = await service.getReadiness('e1', true, 'admin-id');
+    const one = result.teams.find((t) => t.teamId === 't1')?.checks.find((c) => c.id === 'team.content-owned');
+    expect(one).toMatchObject({ level: 'WARNING', status: 'FAIL' });
+    expect(one?.detail).toContain('Una (BMW M4 GT3)');
+    const two = result.teams.find((t) => t.teamId === 't2')?.checks.find((c) => c.id === 'team.content-owned');
+    expect(two).toMatchObject({ status: 'PASS' });
+    expect(two?.detail).toContain('Not known for Dos');
+  });
+
+  it('shows the ownership check to a team lead but not to a plain member', async () => {
+    const { service } = build();
+    const lead = await service.getReadiness('e1', false, 'u1');
+    expect(lead.teams[0].checks.some((c) => c.id === 'team.content-owned')).toBe(true);
+    const member = await service.getReadiness('e1', false, 'u2');
+    expect(member.teams[0].checks.some((c) => c.id === 'team.content-owned')).toBe(false);
+  });
+
+  it('has no ownership check for an LMU event', async () => {
+    const { service, owned } = build({ event: { sim: Sim.LMU } });
+    const result = await service.getReadiness('e1', true, 'admin-id');
+    expect(result.teams.flatMap((t) => t.checks).some((c) => c.id === 'team.content-owned')).toBe(false);
+    expect(owned.statusesForUsers).not.toHaveBeenCalled();
+  });
+
   it('admin: gets event-level checks and every team', async () => {
     const { service } = build();
     const result = await service.getReadiness('e1', true, 'admin-id');

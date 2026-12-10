@@ -20,6 +20,7 @@ import { DriverProfile } from './driver-profile.entity.js';
 import { CreateManualDriverDto } from './dto/create-manual-driver.dto.js';
 import { UpdateDriverProfileDto } from './dto/update-driver-profile.dto.js';
 import { UpdateManualDriverDto } from './dto/update-manual-driver.dto.js';
+import type { IracingOwnedContent } from '../owned-content/owned-content.rules.js';
 
 const DRIVER_RELATIONS = { awards: { tier: { definition: true } } } as const;
 
@@ -38,6 +39,8 @@ export interface IracingSnapshot {
   sportsCarIrating: number | null;
   sportsCarSafetyRating: string | null;
   refreshToken: string | null;
+  /** Owned cars and tracks from the member's own iRacing account; absent/null leaves the stored data alone. */
+  ownedContent?: IracingOwnedContent | null;
 }
 
 @Injectable()
@@ -499,6 +502,7 @@ export class DriversService {
     profile.sportsCarSafetyRating = snapshot.sportsCarSafetyRating;
     profile.iracingRefreshToken = snapshot.refreshToken;
     profile.iracingStatsSyncedAt = new Date();
+    if (snapshot.ownedContent) profile.iracingOwnedContent = snapshot.ownedContent;
   }
 
   private async guardIracingIdChange(profile: DriverProfile, custId: number): Promise<void> {

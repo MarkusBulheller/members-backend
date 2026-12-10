@@ -224,6 +224,7 @@ function evaluateTeam(team: ReadinessTeamInput, input: ReadinessInput, minDriver
 
   if (isIracing) {
     checks.push(rosterCheck(team, input, fixBuilding));
+    checks.push(contentCheck(team, fixBuilding));
   }
 
   const placeholders = team.dummies.filter((d) => d.driverProfileId === null);
@@ -388,6 +389,31 @@ function rosterCheck(
     ? mk('team.iracing-roster', 'BLOCKER', 'PASS', title)
     : mk('team.iracing-roster', 'BLOCKER', 'FAIL', title, `${listNames(problems)}.`, fixBuilding('Open team building'));
 }
+
+/** iRacing: drivers who don't own the event's track or the team's car. A warning only: they can still buy it,
+ * and nobody is kept off a team for it. Only admins and the team's leads see this check (see ReadinessService). */
+function contentCheck(team: ReadinessTeamInput, fixBuilding: (label: string) => ReadinessFix): ReadinessCheck {
+  const title = 'Drivers own the track and the car';
+  if (team.members.length === 0) return mk(CONTENT_CHECK_ID, 'WARNING', 'PENDING', title, 'No drivers on this team yet.');
+  const missing: string[] = [];
+  const unknown: string[] = [];
+  for (const m of team.members) {
+    const lacks = [
+      m.owns?.track === 'NOT_OWNED' ? (team.trackName ?? 'the track') : null,
+      m.owns?.car === 'NOT_OWNED' ? (team.carName ?? 'the team car') : null,
+    ].filter((x): x is string => x !== null);
+    if (lacks.length > 0) missing.push(`${m.name} (${lacks.join(' and ')})`);
+    else if (m.owns?.track === 'UNKNOWN' || m.owns?.car === 'UNKNOWN') unknown.push(m.name);
+  }
+  const unknownNote = unknown.length > 0 ? `Not known for ${listNames(unknown)}: iRacing not linked and nothing ticked.` : undefined;
+  if (missing.length > 0) {
+    return mk(CONTENT_CHECK_ID, 'WARNING', 'FAIL', title, `Not owned: ${listNames(missing)}.${unknownNote ? ` ${unknownNote}` : ''}`, fixBuilding('Open team building'));
+  }
+  return mk(CONTENT_CHECK_ID, 'WARNING', 'PASS', title, unknownNote);
+}
+
+/** The id of the ownership check: only admins and the team's leads may see it. */
+export const CONTENT_CHECK_ID = 'team.content-owned';
 
 /** A stint longer than a tank allows — per stint, using the assigned driver's own pace/fuel when set. */
 function fuelCheck(

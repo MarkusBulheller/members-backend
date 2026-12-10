@@ -27,6 +27,14 @@ export class IracingTrack {
   @Column({ default: false })
   retired: boolean;
 
+  /** The package the track is sold in; every layout of a track shares it. */
+  @Column({ name: 'package_id', type: 'int', nullable: true })
+  packageId: number | null;
+
+  /** Comes with the iRacing subscription: every member owns it. */
+  @Column({ name: 'free_with_subscription', default: false })
+  freeWithSubscription: boolean;
+
   /** Raw filename from /track/assets — see IracingTracksService.withResolvedImages() for how
    * this, `folder`, and the CDN base combine into a real URL. */
   @Column({ name: 'small_image', type: 'varchar', nullable: true })

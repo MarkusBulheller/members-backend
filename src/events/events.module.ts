@@ -55,9 +55,11 @@ import { TelemetryLinkService } from './telemetry/telemetry-link.service.js';
 import { TelemetryReadService } from './telemetry/telemetry-read.service.js';
 import { TelemetryStateService } from './telemetry/telemetry-state.service.js';
 import { TelemetryAutoStartService } from './telemetry/telemetry-auto-start.service.js';
+import { OwnedContentModule } from '../owned-content/owned-content.module.js';
 
 @Module({
   imports: [
+    OwnedContentModule,
     TypeOrmModule.forFeature([
       Event,
       EventSignup,

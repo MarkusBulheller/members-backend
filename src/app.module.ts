@@ -17,6 +17,7 @@ import { IracingAutoImportModule } from './iracing/iracing-auto-import.module.js
 import { IracingModule } from './iracing/iracing.module.js';
 import { LiveriesModule } from './liveries/liveries.module.js';
 import { RaceResultsModule } from './race-results/race-results.module.js';
+import { OwnedContentModule } from './owned-content/owned-content.module.js';
 import { RaffleModule } from './raffle/raffle.module.js';
 import { StatsModule } from './stats/stats.module.js';
 import { TeamHighlightsModule } from './team-highlights/team-highlights.module.js';
@@ -61,6 +62,7 @@ import { UsersModule } from './users/users.module.js';
     TracksModule,
     CarTrackSetupsModule,
     RaceResultsModule,
+    OwnedContentModule,
     RaffleModule,
     IracingAutoImportModule,
     StatsModule,

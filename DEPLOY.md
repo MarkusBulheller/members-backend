@@ -299,6 +299,13 @@ CREATE TABLE IF NOT EXISTS event_team_telemetry_state (
 );
 -- When the race clock ran out and whether the race is over: after the finish the live data is ignored.
 ALTER TABLE event_team_telemetry_state ADD COLUMN IF NOT EXISTS race_end jsonb NULL;
+-- Owned content: what members own (from their iRacing account or ticked by hand), and the iRacing packages.
+ALTER TABLE driver_profiles ADD COLUMN IF NOT EXISTS iracing_owned_content jsonb NULL;
+ALTER TABLE driver_profiles ADD COLUMN IF NOT EXISTS manual_owned_content jsonb NULL;
+ALTER TABLE iracing_cars ADD COLUMN IF NOT EXISTS package_id integer NULL;
+ALTER TABLE iracing_cars ADD COLUMN IF NOT EXISTS free_with_subscription boolean NOT NULL DEFAULT false;
+ALTER TABLE iracing_tracks ADD COLUMN IF NOT EXISTS package_id integer NULL;
+ALTER TABLE iracing_tracks ADD COLUMN IF NOT EXISTS free_with_subscription boolean NOT NULL DEFAULT false;
 ```
 
 ## Step 5. Restart the backend
@@ -506,6 +513,7 @@ Off for every team until you switch it on, per team.
 
 ## Things to know after this release
 
+- Owned content: after the deploy, an admin runs "Sync from iRacing" once for both the car and the track catalog, so free content and packages are known. A member's owned cars and tracks are read when they link iRacing and on the weekly refresh. Members linked earlier get theirs at the next weekly refresh, or right away with "Re-sync now" on their profile. If iRacing stops sending it, the log shows "iRacing /member/info has no car_packages or track_packages".
 - Events announced to Discord before this release are not tracked, so their signup list in the Discord post will not update. Only events published after the release are.
 - A new race result can take up to 30 seconds to show in the dashboard stats (they are cached briefly).
 - The admin "import car usage since" button returns an error if a scan is already running. Try again after a minute.

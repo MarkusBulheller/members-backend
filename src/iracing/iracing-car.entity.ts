@@ -29,6 +29,14 @@ export class IracingCar {
   @Column({ default: false })
   retired: boolean;
 
+  /** The package the car is sold in (members own packages, see /member/info car_packages). */
+  @Column({ name: 'package_id', type: 'int', nullable: true })
+  packageId: number | null;
+
+  /** Comes with the iRacing subscription: every member owns it. */
+  @Column({ name: 'free_with_subscription', default: false })
+  freeWithSubscription: boolean;
+
   /** Raw filenames from iRacing's /car/assets — not full URLs, and not full paths either: they
    * must be joined with `folder` below, then prefixed with IRACING_IMAGE_BASE_URL, to form a
    * real image URL. See IracingCarsService.withResolvedImages(). */

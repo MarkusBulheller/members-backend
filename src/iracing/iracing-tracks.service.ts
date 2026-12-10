@@ -68,6 +68,8 @@ export class IracingTracksService {
       category: track.category,
       location: track.location,
       retired: track.retired,
+      packageId: typeof track.package_id === 'number' ? track.package_id : null,
+      freeWithSubscription: track.free_with_subscription === true,
       smallImage: track.small_image,
       logo: track.logo,
       folder: track.folder,

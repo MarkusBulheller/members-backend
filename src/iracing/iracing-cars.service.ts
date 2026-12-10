@@ -74,6 +74,8 @@ export class IracingCarsService {
       carModel: car.car_model ?? null,
       categories: Array.isArray(car.categories) ? car.categories.join(', ') : null,
       retired: car.retired,
+      packageId: typeof car.package_id === 'number' ? car.package_id : null,
+      freeWithSubscription: car.free_with_subscription === true,
       smallImage: car.small_image ?? null,
       logo: car.logo ?? null,
       folder: car.folder ?? null,

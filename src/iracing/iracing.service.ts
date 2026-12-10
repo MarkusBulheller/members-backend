@@ -1,5 +1,6 @@
 import { BadGatewayException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { extractOwnedContent, type IracingOwnedContent } from '../owned-content/owned-content.rules.js';
 
 const IRACING_OAUTH_BASE = 'https://oauth.iracing.com/oauth2';
 const IRACING_DATA_BASE = 'https://members-ng.iracing.com/data';
@@ -81,6 +82,8 @@ export interface IracingLinkResult {
   sportsCarIrating: number | null;
   sportsCarSafetyRating: string | null;
   refreshToken: string | null;
+  /** What the member owns, from their own /member/info (only on a link or refresh); null when the answer had none of it. */
+  ownedContent?: IracingOwnedContent | null;
 }
 
 export interface IracingTeamRosterMemberData {
@@ -103,6 +106,8 @@ export interface IracingCarData {
   car_model?: string;
   categories: string[];
   retired: boolean;
+  package_id?: number;
+  free_with_subscription?: boolean;
   /** Raw filenames (not full URLs) — merged in from /car/assets, see
    * exchangeCodeForCarCatalog(). The /car/get response's own small_image/logo fields are
    * unreliable, so these are ignored. Must be joined with `folder` below and the CDN base
@@ -127,6 +132,8 @@ export interface IracingTrackData {
   category: string | null;
   location: string | null;
   retired: boolean;
+  package_id?: number;
+  free_with_subscription?: boolean;
   /** Same deal as IracingCarData's image fields — merged in from /track/assets, not /track/get
    * (which shares the same unreliable-image-fields pattern as /car/get). */
   small_image: string | null;
@@ -287,6 +294,9 @@ export class IracingService {
   private async buildLinkResult(accessToken: string, refreshToken: string | null): Promise<IracingLinkResult> {
     const identity = await this.fetchIdentity(accessToken);
     const memberInfo = await this.fetchDataApi<Record<string, unknown>>(accessToken, '/member/info');
+    const ownedContent = extractOwnedContent(memberInfo, new Date());
+    // Field names only, never the values: tells whether iRacing still sends what the member owns.
+    if (memberInfo && !ownedContent) this.logger.warn('iRacing /member/info has no car_packages or track_packages: owned content not read');
 
     return {
       name: identity.iracing_name,
@@ -296,6 +306,7 @@ export class IracingService {
       sportsCarIrating: extractSportsCarIrating(memberInfo),
       sportsCarSafetyRating: extractSportsCarSafetyRating(memberInfo),
       refreshToken,
+      ownedContent,
     };
   }
 

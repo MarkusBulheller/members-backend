@@ -16,7 +16,9 @@ import { EventTeamDummyDriver } from '../event-team-dummy-driver.entity.js';
 import { EventTeamStint } from '../event-team-stint.entity.js';
 import { EventTeam } from '../event-team.entity.js';
 import { Event } from '../event.entity.js';
-import { evaluateEventReadiness, restrictReadinessToTeams } from './readiness.rules.js';
+import { OwnedContentService } from '../../owned-content/owned-content.service.js';
+import { EventTeamLead } from '../event-team-lead.entity.js';
+import { CONTENT_CHECK_ID, evaluateEventReadiness, restrictReadinessToTeams, summarizeChecks } from './readiness.rules.js';
 import type {
   ReadinessDriverProfile,
   ReadinessForecastInput,
@@ -62,13 +64,15 @@ export class ReadinessService {
     @InjectRepository(User) private readonly usersRepository: Repository<User>,
     @InjectRepository(Car) private readonly carsRepository: Repository<Car>,
     @InjectRepository(IracingTeamMember) private readonly rosterRepository: Repository<IracingTeamMember>,
+    @InjectRepository(EventTeamLead) private readonly leadsRepository: Repository<EventTeamLead>,
     private readonly seriesService: IracingSeriesService,
+    private readonly ownedContent: OwnedContentService,
   ) {}
 
   /** Admin: everything. Member: only the teams they are signed up on, no event-level checks. A
    * DRAFT event does not exist for members (404), same as the event detail route. */
   async getReadiness(eventId: string, isAdmin: boolean, viewerUserId: string): Promise<ReadinessResult> {
-    const event = await this.eventsRepository.findOne({ where: { id: eventId }, relations: { timeslots: true } });
+    const event = await this.eventsRepository.findOne({ where: { id: eventId }, relations: { timeslots: true, track: true } });
     if (!event || (!isAdmin && event.status === EventStatus.DRAFT)) {
       throw new NotFoundException('Event not found');
     }
@@ -80,7 +84,21 @@ export class ReadinessService {
     const myTeamIds = new Set(
       input.signups.flatMap((s) => (s.userId === viewerUserId && s.status !== 'CANCELLED' && s.eventTeamId ? [s.eventTeamId] : [])),
     );
-    return restrictReadinessToTeams(result, myTeamIds);
+    // What members own is for admins and team leads only: other members don't see the ownership check.
+    const ledTeamIds = new Set(
+      myTeamIds.size > 0
+        ? (await this.leadsRepository.find({ where: { userId: viewerUserId, eventTeamId: In([...myTeamIds]) }, select: { eventTeamId: true } })).map((l) => l.eventTeamId)
+        : [],
+    );
+    const visible = {
+      ...result,
+      teams: result.teams.map((t) => {
+        if (ledTeamIds.has(t.teamId)) return t;
+        const checks = t.checks.filter((c) => c.id !== CONTENT_CHECK_ID);
+        return { ...t, checks, summary: summarizeChecks(checks, true) };
+      }),
+    };
+    return restrictReadinessToTeams(visible, myTeamIds);
   }
 
   private async loadInput(event: Event): Promise<ReadinessInput> {
@@ -97,7 +115,7 @@ export class ReadinessService {
       hasTeams ? this.stintsRepository.find({ where: { eventTeamId: In(teamIds) }, order: { order: 'ASC' } }) : [],
       hasTeams ? this.driverSettingsRepository.find({ where: { eventTeamId: In(teamIds) } }) : [],
       carIds.length > 0
-        ? this.carsRepository.find({ where: { id: In(carIds) }, select: { id: true, tankCapacityLiters: true } })
+        ? this.carsRepository.find({ where: { id: In(carIds) }, select: { id: true, name: true, tankCapacityLiters: true } })
         : [],
       iracingTeamIds.length > 0 ? this.rosterRepository.find({ where: { teamId: In(iracingTeamIds) } }) : [],
     ]);
@@ -143,6 +161,17 @@ export class ReadinessService {
     for (const d of dummies) driverNames[d.id] = d.name;
 
     const carTankById = new Map(cars.map((c) => [c.id, c.tankCapacityLiters]));
+    const carNameById = new Map(cars.map((c) => [c.id, c.name]));
+    // iRacing: who owns the event's track and their team's car (only shown to admins and the team's leads).
+    const memberUserIds = [...new Set(signups.filter((s) => s.eventTeamId !== null && s.status !== SignupStatus.CANCELLED).map((s) => s.userId))];
+    const owned = event.sim === Sim.IRACING ? await this.ownedContent.statusesForUsers(memberUserIds, event.trackId ?? null, carIds) : null;
+    const ownsFor = (userId: string, carId: string | null) =>
+      owned
+        ? {
+            track: event.trackId ? (owned.get(userId)?.get(event.trackId) ?? 'UNKNOWN') : null,
+            car: carId ? (owned.get(userId)?.get(carId) ?? 'UNKNOWN') : null,
+          }
+        : undefined;
     const rosters: Record<number, number[]> = {};
     for (const row of rosterRows) (rosters[row.teamId] ??= []).push(row.custId);
 
@@ -187,11 +216,14 @@ export class ReadinessService {
         raceStartOffsetMinutes: team.raceStartOffsetMinutes,
         formationLapFuelLiters: team.formationLapFuelLiters,
         carTankCapacityLiters: team.carId ? (carTankById.get(team.carId) ?? null) : null,
+        carName: team.carId ? (carNameById.get(team.carId) ?? null) : null,
+        trackName: event.track?.name ?? null,
         members: (membersByTeam.get(team.id) ?? []).map((s) => ({
           userId: s.userId,
           name: nameForUser(s.userId),
           availableHours: s.availableHours ?? [],
           profile: profileForUser(s.userId),
+          owns: ownsFor(s.userId, team.carId),
         })),
         dummies: (dummiesByTeam.get(team.id) ?? []).map((d) => {
           const profile = d.driverProfileId ? profileById.get(d.driverProfileId) : undefined;

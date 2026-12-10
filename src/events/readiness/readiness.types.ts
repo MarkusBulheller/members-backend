@@ -62,11 +62,16 @@ export interface ReadinessDriverProfile {
   nightDriver: boolean;
 }
 
+/** Whether a driver owns an iRacing car or track (UNKNOWN: not linked and nothing ticked). */
+export type ReadinessOwnStatus = 'OWNED' | 'NOT_OWNED' | 'UNKNOWN';
+
 export interface ReadinessMember {
   userId: string;
   name: string;
   availableHours: Date[];
   profile: ReadinessDriverProfile | null;
+  /** iRacing events: whether they own the event's track and the team's car (null: no track / no car). */
+  owns?: { track: ReadinessOwnStatus | null; car: ReadinessOwnStatus | null };
 }
 
 /** A dummy driver row: a roster guest when `driverProfileId` is set, a free-text placeholder otherwise. */
@@ -118,6 +123,9 @@ export interface ReadinessTeamInput {
   formationLapFuelLiters: string | null;
   /** The car's own tank size (decimal string); null when the team has no car or it was not found. */
   carTankCapacityLiters: string | null;
+  /** Names for the ownership check. */
+  carName?: string | null;
+  trackName?: string | null;
   /** Non-cancelled signups placed on this team. */
   members: ReadinessMember[];
   dummies: ReadinessDummy[];
