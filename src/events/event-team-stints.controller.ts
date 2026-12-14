@@ -77,7 +77,7 @@ export class EventTeamStintsController {
     @Body() dto: StartStintNowDto,
     @CurrentUser() user: User,
   ) {
-    return this.stintsService.toggleStartNow(eventId, teamId, stintId, user.id, dto?.restart === true);
+    return this.stintsService.toggleStartNow(eventId, teamId, stintId, user.id, dto?.restart === true, dto?.at);
   }
 
   @Delete(':stintId')

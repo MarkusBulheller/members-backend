@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Put, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Put, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { TeamManage } from '../../auth/team-manage.guard.js';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
@@ -92,6 +92,14 @@ export class TelemetryController {
     @CurrentUser() user: User,
   ): Promise<TelemetryView> {
     return this.reader.get(eventId, teamId, user);
+  }
+
+  /** The planner's question after a driver change or a refuelling stop was answered with "no new stint". */
+  @Delete('stint-change')
+  @HttpCode(204)
+  @TeamManage()
+  dismissStintChange(@Param('eventId', ParseUUIDPipe) eventId: string, @Param('teamId', ParseUUIDPipe) teamId: string): Promise<void> {
+    return this.reader.dismissStintChange(eventId, teamId);
   }
 
   /** Pace from earlier races with the same car and track (stored live laps), for planning this one. */

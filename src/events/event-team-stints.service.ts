@@ -85,9 +85,14 @@ export class EventTeamStintsService {
     stintId: string,
     actorUserId?: string,
     restart = false,
+    at?: string,
   ): Promise<EventTeamStint> {
     const stint = await this.findStintOrThrow(eventId, teamId, stintId);
-    stint.actualStartAt = !restart && stint.actualStartAt ? null : new Date();
+    // A given moment is only taken from the last hours: never the future, never a date that wrecks the plan.
+    const now = Date.now();
+    const given = restart && at ? Date.parse(at) : NaN;
+    const startedAt = new Date(given <= now && given >= now - 6 * 3_600_000 ? given : now);
+    stint.actualStartAt = !restart && stint.actualStartAt ? null : startedAt;
     const saved = await this.stintsRepository.save(stint);
     this.planEvents?.emit(eventId, teamId, 'stints', actorUserId);
     return saved;

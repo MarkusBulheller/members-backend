@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   aggregatePace,
-  autoStartStint,
+  stintChangeStep,
+  type StintChangeInput,
   decideCar,
   deriveStints,
   raceEndStep,
@@ -245,122 +246,48 @@ describe('deriveStints', () => {
   });
 });
 
-describe('autoStartStint', () => {
-  const NOW = 1_000_000_000;
-  const stints = [
-    { id: 's1', driverUserId: 'anna', started: true, startedAtMs: NOW - 3_000_000 },
-    { id: 's2', driverUserId: 'ben', started: false, startedAtMs: null },
-    { id: 's3', driverUserId: 'anna', started: false, startedAtMs: null },
-  ];
-  const input = (over: Partial<Parameters<typeof autoStartStint>[0]> = {}) => ({
-    raceMode: true,
-    now: { subSessionId: 1, sessionNum: 2, isRace: true, driverCustId: 22 },
+describe('stintChangeStep', () => {
+  const TIME = new Date('2026-12-12T15:00:00Z');
+  const at = (minutesAgo: number) => new Date(TIME.getTime() - minutesAgo * 60_000).toISOString();
+  const now = { subSessionId: 1, sessionNum: 2, isRace: true, driverCustId: 22, sessionTime: 3000 };
+  const input = (over: Partial<StintChangeInput> = {}): StintChangeInput => ({
+    now,
     before: { subSessionId: 1, sessionNum: 2, driverCustId: 11 },
     stop: null,
-    nowMs: NOW,
-    stints,
-    userIdOfDriver: 'ben',
+    refuelled: null,
+    time: TIME,
     ...over,
   });
-  const sameDriverStop = (over: Partial<Parameters<typeof autoStartStint>[0]> = {}) =>
-    input({
-      now: { subSessionId: 1, sessionNum: 2, isRace: true, driverCustId: 11 },
-      stop: { lane: 60, stall: 35 },
-      userIdOfDriver: 'anna',
-      ...over,
-    });
-  const startedAgo = (ms: number) => stints.map((s) => (s.id === 's1' ? { ...s, startedAtMs: NOW - ms } : s));
+  const sameDriverStop = (over: Partial<StintChangeInput> = {}) =>
+    input({ now: { ...now, driverCustId: 11 }, stop: { lane: 60, stall: 35 }, refuelled: true, ...over });
+  const stored = (minutesAgo: number) => ({ subSessionId: 1, sessionNum: 2, at: at(minutesAgo), driverCustId: 11, reason: 'refuel' as const });
 
-  it('starts the next stint when the driver changes', () => {
-    expect(autoStartStint(input())).toEqual({ action: 'start', stintId: 's2', setDriverUserId: null });
+  it('notes a driver change and a refuelling stop', () => {
+    expect(stintChangeStep(null, input())).toEqual({ subSessionId: 1, sessionNum: 2, at: TIME.toISOString(), driverCustId: 22, reason: 'driver-change' });
+    expect(stintChangeStep(null, sameDriverStop())?.reason).toBe('refuel');
+    expect(stintChangeStep(null, sameDriverStop({ refuelled: null }))?.reason).toBe('refuel');
   });
 
-  it('puts the driver in the car on the stint when someone else was planned', () => {
-    expect(autoStartStint(input({ userIdOfDriver: 'cleo' }))).toEqual({ action: 'start', stintId: 's2', setDriverUserId: 'cleo' });
-    expect(autoStartStint(input({ stints: stints.map((s) => (s.id === 's2' ? { ...s, driverUserId: null } : s)) }))).toEqual({
-      action: 'start',
-      stintId: 's2',
-      setDriverUserId: 'ben',
-    });
+  it('ignores a stop without fuel: repairs, a penalty, a drive-through', () => {
+    expect(stintChangeStep(null, sameDriverStop({ refuelled: false }))).toBeNull();
+    expect(stintChangeStep(null, sameDriverStop({ stop: { lane: 25, stall: 0 } }))).toBeNull();
+    expect(stintChangeStep(null, sameDriverStop({ stop: null }))).toBeNull();
   });
 
-  it('does nothing outside race mode or outside a race session', () => {
-    expect(autoStartStint(input({ raceMode: false }))).toBeNull();
-    expect(autoStartStint(input({ now: { subSessionId: 1, sessionNum: 2, isRace: false, driverCustId: 22 } }))).toBeNull();
+  it('treats a stop and a driver change close together as one visit, keeping its first time', () => {
+    expect(stintChangeStep(stored(1), sameDriverStop())).toBeNull();
+    expect(stintChangeStep(stored(1), input())).toEqual({ ...stored(1), driverCustId: 22, reason: 'driver-change' });
+    expect(stintChangeStep(stored(6), sameDriverStop())?.at).toBe(TIME.toISOString());
+    // a very long stop: its own time in the pit lane counts too
+    expect(stintChangeStep(stored(8), sameDriverStop({ stop: { lane: 600, stall: 540 } }))).toBeNull();
   });
 
-  it('does nothing without a real change of driver or a stop, in the same session', () => {
-    expect(autoStartStint(input({ before: null }))).toBeNull();
-    expect(autoStartStint(input({ before: { subSessionId: 1, sessionNum: 2, driverCustId: 22 } }))).toBeNull();
-    expect(autoStartStint(input({ before: { subSessionId: 1, sessionNum: 1, driverCustId: 11 } }))).toBeNull(); // practice -> race
-    expect(autoStartStint(input({ before: { subSessionId: 1, sessionNum: 2, driverCustId: null } }))).toBeNull();
-  });
-
-  it('does not guess a driver that is not on the roster', () => {
-    expect(autoStartStint(input({ userIdOfDriver: null }))).toBeNull();
-  });
-
-  it('never starts a stint twice and does nothing after the last stint', () => {
-    expect(autoStartStint(input({ stints: stints.map((s) => ({ ...s, started: s.id !== 's3' })), userIdOfDriver: 'anna' }))).toEqual({
-      action: 'start',
-      stintId: 's3',
-      setDriverUserId: null,
-    });
-    expect(autoStartStint(input({ stints: stints.map((s) => ({ ...s, started: true })) }))).toBeNull();
-  });
-
-  it('starts the first stint when none has started and a driver takes over from someone else', () => {
-    expect(
-      autoStartStint(input({ stints: stints.map((s) => ({ ...s, started: false, startedAtMs: null })), userIdOfDriver: 'anna' })),
-    ).toEqual({ action: 'start', stintId: 's1', setDriverUserId: null });
-  });
-
-  it('starts the next stint when the same driver comes out of a timed stop and it is his', () => {
-    expect(autoStartStint(sameDriverStop({ stints: stints.map((s) => (s.id === 's2' ? { ...s, driverUserId: 'anna' } : s)) }))).toEqual({
-      action: 'start',
-      stintId: 's2',
-      setDriverUserId: null,
-    });
-  });
-
-  it('adds a stint for him after the running one when the same driver stays in for a later tank', () => {
-    expect(autoStartStint(sameDriverStop())).toEqual({ action: 'insert', stintId: 's1', setDriverUserId: 'anna' });
-    // also when the running stint was the last one planned
-    expect(autoStartStint(sameDriverStop({ stints: stints.map((s) => ({ ...s, started: true, startedAtMs: NOW - 3_000_000 })) }))).toEqual({
-      action: 'insert',
-      stintId: 's3',
-      setDriverUserId: 'anna',
-    });
-  });
-
-  it('starts the running stint over when the stop comes in its first minutes', () => {
-    expect(autoStartStint(sameDriverStop({ stints: startedAgo(2 * 60_000) }))).toEqual({ action: 'restart', stintId: 's1', setDriverUserId: null });
-    expect(autoStartStint(sameDriverStop({ stints: startedAgo(4.9 * 60_000) }))?.action).toBe('restart');
-    expect(autoStartStint(sameDriverStop({ stints: startedAgo(5.1 * 60_000) }))?.action).toBe('insert');
-  });
-
-  it('adds a stint instead of restarting when the running stint is planned for someone else', () => {
-    expect(autoStartStint(sameDriverStop({ userIdOfDriver: 'cleo', stints: startedAgo(2 * 60_000) }))).toEqual({
-      action: 'insert',
-      stintId: 's1',
-      setDriverUserId: 'cleo',
-    });
-  });
-
-  it('never restarts or inserts after a change of driver: the next stint gets the new driver', () => {
-    expect(autoStartStint(input({ userIdOfDriver: 'anna' }))).toEqual({ action: 'start', stintId: 's2', setDriverUserId: 'anna' });
-    expect(autoStartStint(input({ userIdOfDriver: 'anna', stints: stints.map((s) => ({ ...s, started: true })) }))).toBeNull();
-  });
-
-  it('ignores a drive-through, a status without a new stop, and a stop with no stint running', () => {
-    expect(autoStartStint(sameDriverStop({ stop: { lane: 25, stall: 0 } }))).toBeNull();
-    expect(autoStartStint(sameDriverStop({ stop: null }))).toBeNull();
-    expect(autoStartStint(sameDriverStop({ stints: stints.map((s) => ({ ...s, started: false, startedAtMs: null })) }))).toBeNull();
-  });
-
-  it('does not act a second time for the stop a driver change already started a stint in', () => {
-    expect(autoStartStint(sameDriverStop({ stints: startedAgo(30_000) }))).toBeNull();
-    expect(autoStartStint(sameDriverStop({ stints: startedAgo(200_000) }))).not.toBeNull();
+  it('notes nothing outside a race, early in it, or without the same session before', () => {
+    expect(stintChangeStep(null, input({ now: { ...now, isRace: false } }))).toBeNull();
+    expect(stintChangeStep(null, input({ now: { ...now, sessionTime: 120 } }))).toBeNull();
+    expect(stintChangeStep(null, input({ before: null }))).toBeNull();
+    expect(stintChangeStep(null, input({ before: { subSessionId: 1, sessionNum: 1, driverCustId: 11 } }))).toBeNull();
+    expect(stintChangeStep(null, input({ before: { subSessionId: 1, sessionNum: 2, driverCustId: 22 } }))).toBeNull();
   });
 });
 
@@ -376,7 +303,35 @@ describe('raceEndStep', () => {
     lap: 80,
     bestLapTime: 120,
     lastLapTime: 121,
+    previous: { subSessionId: 500, sessionNum: 2, sessionTime: 9_990, timeRemain: 10 },
     ...extra,
+  });
+
+  it('does not believe a zero from before the green flag: the race goes on and nothing is ignored', () => {
+    // gridding countdown, then zero, as apps up to 1.3.0 send it
+    const grid = raceEndStep(null, race({ timeRemain: 0, lap: 0, sessionTime: 200, previous: { subSessionId: 500, sessionNum: 2, sessionTime: 190, timeRemain: 10 } }), NOW);
+    expect(grid).toEqual({ ignore: false, next: null });
+    const lapOne = raceEndStep(null, race({ timeRemain: 0, lap: 1, previous: null }), NOW);
+    expect(lapOne).toEqual({ ignore: false, next: null });
+    const later = raceEndStep(lapOne.next, race({ timeRemain: 21_000, lap: 5 }), NOW);
+    expect(later).toEqual({ ignore: false, next: null });
+  });
+
+  it('does not believe a zero while the previous post still had plenty of time left', () => {
+    const previous = { subSessionId: 500, sessionNum: 2, sessionTime: 9_990, timeRemain: 3_000 };
+    expect(raceEndStep(null, race({ timeRemain: 0, previous }), NOW).next).toBeNull();
+    expect(raceEndStep(null, race({ timeRemain: 0, previous: null }), NOW).next).toBeNull();
+    expect(raceEndStep(null, race({ timeRemain: 0, previous: { ...previous, subSessionId: 499, timeRemain: 10 } }), NOW).next).toBeNull();
+  });
+
+  it('believes the zero after a gap in the data that covers the time that was left', () => {
+    const previous = { subSessionId: 500, sessionNum: 2, sessionTime: 9_000, timeRemain: 900 };
+    expect(raceEndStep(null, race({ timeRemain: 0, previous }), NOW).next?.clockOutLap).toBe(80);
+  });
+
+  it('drops a stored end that was recorded before the green flag, so a locked-out team gets through again', () => {
+    const bogus = { subSessionId: 500, sessionNum: 2, clockOutSessionTime: 200, clockOutLap: 0, finishedAt: NOW.toISOString() };
+    expect(raceEndStep(bogus, race(), NOW)).toEqual({ ignore: false, next: null });
   });
 
   it('keeps taking data while the clock runs', () => {

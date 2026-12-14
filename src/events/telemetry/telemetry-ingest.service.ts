@@ -19,7 +19,7 @@ import { TeamPlanEventsService } from '../team-plan-events.service.js';
 import { TelemetryIngestDto, TelemetryLapDto } from './dto/telemetry-ingest.dto.js';
 import { EventTeamTelemetryLap } from './event-team-telemetry-lap.entity.js';
 import { EventTeamTelemetryState } from './event-team-telemetry-state.entity.js';
-import { decideCar, raceEndStep, RateLimiter, shouldReplaceStatus, Throttle } from './telemetry-rules.js';
+import { decideCar, raceEndStep, RateLimiter, shouldReplaceStatus, Throttle, type RaceEndInput } from './telemetry-rules.js';
 
 /** Same shape as the follow tokens: base64url, 20-64 chars. Checked before the database is touched. */
 export const TOKEN_PATTERN = /^[A-Za-z0-9_-]{20,64}$/;
@@ -142,6 +142,7 @@ export class TelemetryIngestService implements OnModuleDestroy {
           lap: dto.status.lap,
           bestLapTime: dto.status.bestLapTime ?? null,
           lastLapTime: dto.status.lastLapTime ?? null,
+          previous: (state?.snapshot as { session?: RaceEndInput['previous'] } | null | undefined)?.session ?? null,
         },
         now,
       );

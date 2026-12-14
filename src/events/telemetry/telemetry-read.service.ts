@@ -30,6 +30,8 @@ export interface TelemetryView {
   laps: TelemetryLapView[];
   /** The stints actually driven, worked out from the laps; the driver is matched to a member by iRacing id. */
   stints: (ActualStint & { driverUserId: string | null })[];
+  /** The last driver change or refuelling stop of this session, until someone says it was no new stint. */
+  stintChange: { at: string; reason: 'driver-change' | 'refuel'; driverName: string | null; driverUserId: string | null } | null;
 }
 
 export interface TelemetryHistory {
@@ -72,13 +74,25 @@ export class TelemetryReadService {
     const laps = rows.map(toLapView);
     const stints = deriveStints(laps);
 
-    const custIds = [...new Set(stints.map((s) => s.driverCustId).filter((id): id is number => id !== null))];
+    const stored = state?.stintChange ?? null;
+    const change = stored && session && stored.subSessionId === session.subSessionId && stored.sessionNum === session.sessionNum ? stored : null;
+    const custIds = [...new Set([...stints.map((s) => s.driverCustId), change?.driverCustId ?? null].filter((id): id is number => id !== null))];
     const profiles = custIds.length
       ? await this.profilesRepository.find({ where: { iracingCustomerId: In(custIds.map(String)) }, select: { id: true, userId: true, iracingCustomerId: true } })
       : [];
     const userByCustId = new Map(profiles.map((p) => [p.iracingCustomerId, p.userId]));
 
+    const driver = (state?.snapshot as { status?: { driver?: { custId?: number | null; name?: string } } } | undefined)?.status?.driver;
+
     return {
+      stintChange: change
+        ? {
+            at: change.at,
+            reason: change.reason,
+            driverName: driver?.custId === change.driverCustId ? (driver?.name ?? null) : null,
+            driverUserId: change.driverCustId !== null ? (userByCustId.get(String(change.driverCustId)) ?? null) : null,
+          }
+        : null,
       state: state
         ? {
             snapshot: state.snapshot,
@@ -91,6 +105,13 @@ export class TelemetryReadService {
       laps,
       stints: stints.map((s) => ({ ...s, driverUserId: s.driverCustId !== null ? (userByCustId.get(String(s.driverCustId)) ?? null) : null })),
     };
+  }
+
+  /** "That was no new stint": the planner stops asking, for everyone. */
+  async dismissStintChange(eventId: string, teamId: string): Promise<void> {
+    const team = await this.teamsRepository.findOne({ where: { id: teamId, eventId }, select: { id: true } });
+    if (!team) throw new NotFoundException('Team not found');
+    await this.statesRepository.update({ eventTeamId: teamId }, { stintChange: null });
   }
 
   /** Pace from every race (and practice) our teams ran with the same car on the same track, from the stored

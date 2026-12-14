@@ -1,6 +1,6 @@
 import { Column, Entity, JoinColumn, OneToOne, PrimaryColumn, type Relation } from 'typeorm';
 import { EventTeam } from '../event-team.entity.js';
-import type { RaceEnd } from './telemetry-rules.js';
+import type { RaceEnd, StintChange } from './telemetry-rules.js';
 
 /** The latest live status of a team's car (one row per event team), plus which car the team's data is
  * about in the current race instance. */
@@ -40,4 +40,8 @@ export class EventTeamTelemetryState {
    * live data is ignored. */
   @Column({ name: 'race_end', type: 'jsonb', nullable: true })
   raceEnd: RaceEnd | null;
+
+  /** The last driver change or refuelling stop, for the planner to ask about (see stintChangeStep). */
+  @Column({ name: 'stint_change', type: 'jsonb', nullable: true })
+  stintChange: StintChange | null;
 }

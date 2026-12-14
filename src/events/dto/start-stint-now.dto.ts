@@ -1,4 +1,4 @@
-import { IsBoolean, IsOptional } from 'class-validator';
+import { IsBoolean, IsISO8601, IsOptional } from 'class-validator';
 
 export class StartStintNowDto {
   /** true = (re)start this stint at the current moment even if it already has a recorded start,
@@ -6,4 +6,9 @@ export class StartStintNowDto {
   @IsOptional()
   @IsBoolean()
   restart?: boolean;
+
+  /** With `restart`: the moment the stint really began (a driver change noticed a few minutes ago), if not now. */
+  @IsOptional()
+  @IsISO8601()
+  at?: string;
 }

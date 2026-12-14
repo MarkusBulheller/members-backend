@@ -98,6 +98,8 @@ const EXPECTED: Record<string, Kind> = {
   // Read side, same visibility as the plan: any member (draft events: admins only, checked in the service).
   'TelemetryController.get': 'MEMBER',
   'TelemetryController.history': 'MEMBER',
+  // "That was no new stint": whoever may run the plan.
+  'TelemetryController.dismissStintChange': lead(),
 
   // --- leads of one event crew: choosing them is admin only (a lead can't appoint leads) ---
   'EventTeamLeadsController.list': 'ADMIN',
@@ -186,6 +188,7 @@ describe('route permission map (events module, incl. the team-lead admin routes)
         'PlanBaselineController.clear',
         'TelemetryLinkController.get',
         'TelemetryLinkController.update',
+        'TelemetryController.dismissStintChange',
       ].sort(),
     );
   });

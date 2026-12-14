@@ -306,6 +306,7 @@ ALTER TABLE iracing_cars ADD COLUMN IF NOT EXISTS package_id integer NULL;
 ALTER TABLE iracing_cars ADD COLUMN IF NOT EXISTS free_with_subscription boolean NOT NULL DEFAULT false;
 ALTER TABLE iracing_tracks ADD COLUMN IF NOT EXISTS package_id integer NULL;
 ALTER TABLE iracing_tracks ADD COLUMN IF NOT EXISTS free_with_subscription boolean NOT NULL DEFAULT false;
+ALTER TABLE event_team_telemetry_state ADD COLUMN IF NOT EXISTS stint_change jsonb NULL;
 ```
 
 ## Step 5. Restart the backend
@@ -501,8 +502,8 @@ Off for every team until you switch it on, per team.
   - Teammates' overlay apps read the driver's latest status (for their fuel calculator) from `GET /telemetry/state` with the same token: no extra setup, the same proxy covers it. It answers only while the driver's own app is sending (nothing older than 60 s, nothing from a watcher), and a new token or switching the link off stops it like the ingest.
   - One token is one car. Data from another car of the same race is refused (403, the app shows "Token rejected"); if the driver's app reports a different car than a watcher's, the driver's car wins.
   - A lap sent twice is stored once; a copy from the driver replaces one from a teammate who was only watching. A single odd lap is skipped, never blocking the app's queue. Requests are limited to about 5 a second per token (in memory: one backend process).
-  - **Re-plan from actuals** (admin / lead, in the live panel) shows a preview and saves nothing until confirmed. It saves the lap time and fuel use measured so far for the team and for each driver with 3 or more clean laps; the planner then resizes every stint that has not finished by itself (a stint is always a full tank at its driver's pace). Finished stints and the drivers are never changed.
-  - **Automatic Start now:** only with **Race mode** on, only in the race session, and only when the driver in the car changes to the driver planned for the next stint. Any other change of driver is left to you (the panel shows "Not the planned driver"). Pressing Start now again undoes it.
+  - **Live view** (on the plan page while data arrives): the same stints recalculated with each driver's measured lap time and fuel use for the same conditions (wet or dry, as the stint says), next to the plan. The plan itself does not change, and nothing adds or removes stints once the race has started. The follow page and the stream overlay show the live times. **Use live figures** (admin / lead) previews and then saves the measured figures to the drivers' settings.
+  - **Stints are started by hand.** After a driver change or a refuelling stop the plan page asks whether to start the next stint; answering yes starts it at the moment that was noticed. Nothing is ever started, restarted or added by itself.
   - Laps are kept. **Pace from earlier races** appears on the plan page before a race when the same car has run the same track before: one click sets the team's lap time and fuel use (and each known driver's) from those laps. Wet and dry laps are not told apart.
 
 ## If something goes wrong

@@ -260,78 +260,63 @@ export function deriveStints(laps: TelemetryLapRow[]): ActualStint[] {
   });
 }
 
-// --- automatic "Start now" -------------------------------------------------------------------------
+// --- "a new stint may have begun" --------------------------------------------------------------------
 
 /** A stall time under this (seconds) is a drive-through, not a stop. */
 const MIN_STALL_SECONDS = 2;
-/** After a stop that a stint was started in, this much longer than the pit lane time must pass before another
- * stint may be started by a stop. */
+/** A driver change and a stop this close together are one visit to the pits. Nothing is noted this early in
+ * the race either. */
+const SAME_VISIT_SECONDS = 5 * 60;
+/** The pit lane time of a long stop plus this also counts as the same visit. */
 const STOP_GRACE_SECONDS = 20;
-/** A stop in the first minutes of a stint is a correction of that stint (it is started over); a later stop
- * with the same driver is the end of a tank, so a new stint is added. */
-const EARLY_STOP_SECONDS = 5 * 60;
 
-export interface AutoStartInput {
-  raceMode: boolean;
-  /** The status now and the one stored before it (null when there was none). */
-  now: { subSessionId: number; sessionNum: number; isRace: boolean; driverCustId: number | null };
+/** The last time the car looked like it began a new stint (stored with the status). The plan is not changed
+ * by it: the planner asks whether to start the next stint. */
+export interface StintChange {
+  subSessionId: number;
+  sessionNum: number;
+  /** Server time it was noticed, ISO. */
+  at: string;
+  driverCustId: number | null;
+  reason: 'driver-change' | 'refuel';
+}
+
+export interface StintChangeInput {
+  now: { subSessionId: number; sessionNum: number; isRace: boolean; driverCustId: number | null; sessionTime: number };
+  /** The status stored before this one (null when there was none). */
   before: { subSessionId: number; sessionNum: number; driverCustId: number | null } | null;
   /** A stop timed since the status before (seconds in the pit lane and in the box), null when there was none. */
   stop: { lane: number; stall: number } | null;
-  nowMs: number;
-  /** The team's stints in plan order. */
-  stints: { id: string; driverUserId: string | null; started: boolean; startedAtMs: number | null }[];
-  /** The member behind an iRacing id (null when the driver is not on the roster). */
-  userIdOfDriver: string | null;
+  /** Whether there is more fuel in the car than on its last lap out on track (null: not known). */
+  refuelled: boolean | null;
+  time: Date;
 }
 
-export interface AutoStart {
-  /** start: the next stint is started. restart: the running stint is started over. insert: a new stint for the
-   * driver is added after the running one and started (`stintId` is the running one). */
-  action: 'start' | 'restart' | 'insert';
-  stintId: string;
-  /** The driver to put on the stint that starts, when the one in the car is not the one planned (null: keep it).
-   * For an insert it is the driver of the new stint. */
-  setDriverUserId: string | null;
-}
-
-/** What a driver change or a timed stop does to the plan, or null. Only in race mode, only in a race session,
- * only for a driver on the roster. The next stint is started when its planned driver is the one in the car (or,
- * after a change of driver, when someone else is: the plan then gets the driver who is). When the same driver
- * stays in and the next stint is not his: in the first minutes of the running stint it is started over, later
- * a stint for him is added after the running one. A new stint begins when the driver in the car changes, or when
- * the same driver comes out of a timed stop (a stop that did not already start a stint through a driver change,
- * and never for a drive-through). */
-export function autoStartStint(input: AutoStartInput): AutoStart | null {
+/** What to remember after this status, or null to keep what is stored. A new stint may have begun when the
+ * driver in the car changes, or the car is refuelled in a timed stop. A stop without fuel (repairs, a penalty,
+ * a drive-through) is not one. */
+export function stintChangeStep(prev: StintChange | null, input: StintChangeInput): StintChange | null {
   const { now, before } = input;
-  if (!input.raceMode || !now.isRace || !before) return null;
+  if (!now.isRace || !before || now.sessionTime < SAME_VISIT_SECONDS) return null;
   if (before.subSessionId !== now.subSessionId || before.sessionNum !== now.sessionNum) return null;
-  if (!input.userIdOfDriver) return null;
 
   const changed = before.driverCustId !== null && now.driverCustId !== null && before.driverCustId !== now.driverCustId;
-  let last = -1;
-  input.stints.forEach((s, i) => {
-    if (s.started) last = i;
-  });
-  const current = last >= 0 ? input.stints[last] : null;
-  const next = input.stints[last + 1];
+  if (!changed && (!input.stop || input.stop.stall < MIN_STALL_SECONDS || input.refuelled === false)) return null;
 
-  if (!changed) {
-    // Same driver: only out of a real stop, with a stint running, and not the stop a driver change started.
-    if (!input.stop || input.stop.stall < MIN_STALL_SECONDS || !current) return null;
-    if (current.startedAtMs !== null && input.nowMs - current.startedAtMs < (input.stop.lane + STOP_GRACE_SECONDS) * 1000) return null;
-  }
-
-  if (next && !next.started && next.driverUserId === input.userIdOfDriver) {
-    return { action: 'start', stintId: next.id, setDriverUserId: null };
-  }
-  if (!changed && current) {
-    const early = current.startedAtMs !== null && input.nowMs - current.startedAtMs < EARLY_STOP_SECONDS * 1000;
-    if (early && current.driverUserId === input.userIdOfDriver) return { action: 'restart', stintId: current.id, setDriverUserId: null };
-    return { action: 'insert', stintId: current.id, setDriverUserId: input.userIdOfDriver };
-  }
-  if (!next || next.started) return null;
-  return { action: 'start', stintId: next.id, setDriverUserId: input.userIdOfDriver };
+  const visitMs = Math.max(SAME_VISIT_SECONDS, (input.stop?.lane ?? 0) + STOP_GRACE_SECONDS) * 1000;
+  const sameVisit =
+    prev !== null &&
+    prev.subSessionId === now.subSessionId &&
+    prev.sessionNum === now.sessionNum &&
+    input.time.getTime() - Date.parse(prev.at) < visitMs;
+  if (sameVisit) return changed ? { ...prev, driverCustId: now.driverCustId, reason: 'driver-change' } : null;
+  return {
+    subSessionId: now.subSessionId,
+    sessionNum: now.sessionNum,
+    at: input.time.toISOString(),
+    driverCustId: now.driverCustId,
+    reason: changed ? 'driver-change' : 'refuel',
+  };
 }
 
 // --- pace from earlier races -----------------------------------------------------------------------
@@ -394,6 +379,24 @@ export interface RaceEndInput {
   lap: number;
   bestLapTime: number | null;
   lastLapTime: number | null;
+  /** The session part of the team's stored previous post, if any. */
+  previous: { subSessionId: number; sessionNum: number; sessionTime: number; timeRemain?: number | null } | null;
+}
+
+/** A clock that runs out was counting down: what the previous post had left must be covered by the session time
+ * that has passed since, give or take this much (seconds). */
+const CLOCK_OUT_MARGIN_SECONDS = 120;
+/** Nothing has run out before the car has a lap behind it (the lap it is on is at least this). */
+const CLOCK_OUT_MIN_LAP = 2;
+
+/** True when a `timeRemain` of zero can be believed. Apps up to 1.3.0 send zero before the green flag, and a
+ * single zero taken at face value would lock the team out for the rest of the race. */
+function clockReallyRanOut(input: RaceEndInput): boolean {
+  if (input.timeRemain === null || input.timeRemain > 0 || input.lap < CLOCK_OUT_MIN_LAP) return false;
+  const last = input.previous;
+  if (!last || last.subSessionId !== input.subSessionId || last.sessionNum !== input.sessionNum) return false;
+  const left = last.timeRemain ?? null;
+  return left !== null && left > 0 && left <= input.sessionTime - last.sessionTime + CLOCK_OUT_MARGIN_SECONDS;
 }
 
 /** A lap time to wait with when the app has none yet. */
@@ -401,13 +404,14 @@ const FALLBACK_LAP_SECONDS = 180;
 
 /** Decides whether a post comes after the team's race is over, and what to remember. The race is over when:
  * - a lap-limited race: the car is past the last lap;
- * - a timed race: after the clock ran out, the car has started a second lap (the lap it was on can end with
+ * - a timed race: after the clock ran out (see clockReallyRanOut), the car has started a second lap (the lap it was on can end with
  *   the white flag, the next one always with the chequered flag), or the clock ran out so long ago that the
  *   car would have finished even with a slow last lap (2.5 laps, at least 5 minutes): it is in the garage.
  * The post that shows the end is still stored (its laps are the last of the race); everything after it is
  * ignored, from any session, until a race starts in another race instance (a new race with the same team). */
 export function raceEndStep(prev: RaceEnd | null, input: RaceEndInput, now: Date): { ignore: boolean; next: RaceEnd | null } {
-  let current = prev;
+  // A record from the first lap comes from an app's zero before the green flag: drop it, finished or not.
+  let current = prev && prev.clockOutLap >= CLOCK_OUT_MIN_LAP ? prev : null;
   if (current?.finishedAt) {
     if (!(input.isRace && input.subSessionId !== current.subSessionId)) return { ignore: true, next: current };
     current = null;
@@ -415,7 +419,7 @@ export function raceEndStep(prev: RaceEnd | null, input: RaceEndInput, now: Date
   if (!input.isRace) return { ignore: false, next: current };
   if (current && (current.subSessionId !== input.subSessionId || current.sessionNum !== input.sessionNum)) current = null;
 
-  if (!current && input.timeRemain !== null && input.timeRemain <= 0) {
+  if (!current && clockReallyRanOut(input)) {
     current = { subSessionId: input.subSessionId, sessionNum: input.sessionNum, clockOutSessionTime: input.sessionTime, clockOutLap: input.lap, finishedAt: null };
   }
   const lapSeconds = input.bestLapTime ?? input.lastLapTime ?? FALLBACK_LAP_SECONDS;
