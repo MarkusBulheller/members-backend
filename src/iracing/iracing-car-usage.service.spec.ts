@@ -10,7 +10,7 @@ function makeService(row: unknown) {
   qb.getRawOne = vi.fn().mockResolvedValue(row);
   const statsRepository = { createQueryBuilder: vi.fn().mockReturnValue(qb) };
   const stub = {} as never;
-  const service = new IracingCarUsageService(stub, statsRepository as never, stub, stub, stub);
+  const service = new IracingCarUsageService(stub, statsRepository as never, stub, stub, stub, stub);
   return { service, qb };
 }
 
@@ -36,7 +36,7 @@ describe('IracingCarUsageService.getEntriesScanned', () => {
   });
 });
 
-function makeScanService(options: { scanned?: number[]; fetch?: ReturnType<typeof vi.fn>; insert?: ReturnType<typeof vi.fn> }) {
+function makeScanService(options: { scanned?: number[]; paced?: number[]; fetch?: ReturnType<typeof vi.fn>; insert?: ReturnType<typeof vi.fn> }) {
   const manager = {
     insert: options.insert ?? vi.fn().mockResolvedValue(undefined),
     query: vi.fn().mockResolvedValue(undefined),
@@ -49,8 +49,12 @@ function makeScanService(options: { scanned?: number[]; fetch?: ReturnType<typeo
     findOne: vi.fn(),
   };
   const iracingService = {
-    fetchCarUsageForSubsession:
-      options.fetch ?? vi.fn().mockResolvedValue([{ carId: 1, carName: 'Car A', carClass: 'GT3' }]),
+    fetchSubsessionResult: vi.fn().mockResolvedValue({}),
+    carUsageFromResult: options.fetch ?? vi.fn().mockReturnValue([{ carId: 1, carName: 'Car A', carClass: 'GT3' }]),
+  };
+  const paceService = {
+    scannedAmong: vi.fn().mockResolvedValue(new Set(options.paced ?? options.scanned ?? [])),
+    record: vi.fn().mockResolvedValue('recorded'),
   };
   const stub = {} as never;
   const service = new IracingCarUsageService(
@@ -59,9 +63,31 @@ function makeScanService(options: { scanned?: number[]; fetch?: ReturnType<typeo
     scannedRepository as never,
     iracingService as never,
     stub,
+    paceService as never,
   );
-  return { service, manager, statsRepository, scannedRepository, iracingService };
+  return { service, manager, statsRepository, scannedRepository, iracingService, paceService };
 }
+
+describe('IracingCarUsageService.listTrackedAndPreviousSeasons', () => {
+  const make = (tracked: unknown[], archived: unknown[]) => {
+    const seasons = { find: vi.fn().mockResolvedValueOnce(tracked).mockResolvedValueOnce(archived) };
+    const stub = {} as never;
+    return new IracingCarUsageService(seasons as never, stub, stub, stub, stub, stub);
+  };
+
+  it('adds the season before each tracked one, not older ones', async () => {
+    const service = make(
+      [{ seasonId: 30, seriesId: 1 }, { seasonId: 31, seriesId: 2 }],
+      [{ seasonId: 10, seriesId: 1 }, { seasonId: 20, seriesId: 1 }],
+    );
+    const ids = (await service.listTrackedAndPreviousSeasons()).map((s) => s.seasonId);
+    expect(ids).toEqual([30, 31, 20]);
+  });
+
+  it('is empty when nothing is tracked', async () => {
+    await expect(make([], []).listTrackedAndPreviousSeasons()).resolves.toEqual([]);
+  });
+});
 
 describe('IracingCarUsageService.scanSubsessions', () => {
   it('looks up already-scanned subsessions once for the batch and skips them', async () => {
@@ -72,13 +98,13 @@ describe('IracingCarUsageService.scanSubsessions', () => {
     expect(counted).toBe(2);
     expect(scannedRepository.find).toHaveBeenCalledTimes(1);
     expect(scannedRepository.findOne).not.toHaveBeenCalled();
-    expect(iracingService.fetchCarUsageForSubsession).toHaveBeenCalledTimes(2);
-    expect(iracingService.fetchCarUsageForSubsession).not.toHaveBeenCalledWith('token', 10);
+    expect(iracingService.fetchSubsessionResult).toHaveBeenCalledTimes(2);
+    expect(iracingService.fetchSubsessionResult).not.toHaveBeenCalledWith('token', 10);
     expect(manager.insert).toHaveBeenCalledTimes(2);
   });
 
   it('adds counts with one atomic upsert per subsession, folding duplicate cars', async () => {
-    const fetch = vi.fn().mockResolvedValue([
+    const fetch = vi.fn().mockReturnValue([
       { carId: 1, carName: 'Car A', carClass: 'GT3' },
       { carId: 2, carName: 'Car B', carClass: 'GT4' },
       { carId: 1, carName: 'Car A', carClass: 'GT3' },
@@ -98,7 +124,7 @@ describe('IracingCarUsageService.scanSubsessions', () => {
   });
 
   it('does not mark a subsession scanned while the race has no results yet', async () => {
-    const { service, manager } = makeScanService({ fetch: vi.fn().mockResolvedValue([]) });
+    const { service, manager } = makeScanService({ fetch: vi.fn().mockReturnValue([]) });
     await expect(service['scanSubsessions'](1, 1, [5], 'token')).resolves.toBe(0);
     expect(manager.insert).not.toHaveBeenCalled();
   });
@@ -118,6 +144,24 @@ describe('IracingCarUsageService.scanSubsessions', () => {
     const insert = vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValue(undefined);
     const { service } = makeScanService({ insert });
     await expect(service['scanSubsessions'](1, 1, [5, 6], 'token')).resolves.toBe(1);
+  });
+});
+
+describe('IracingCarUsageService.scanSubsessions and pace', () => {
+  it('stores pace from the same download, also for a race already counted for car usage', async () => {
+    const { service, iracingService, paceService, manager } = makeScanService({ scanned: [10], paced: [] });
+
+    await expect(service['scanSubsessions'](1, 2, [10], 'token')).resolves.toBe(0);
+
+    expect(iracingService.fetchSubsessionResult).toHaveBeenCalledTimes(1);
+    expect(paceService.record).toHaveBeenCalledWith('token', 1, 2, 10, {});
+    expect(manager.insert).not.toHaveBeenCalled();
+  });
+
+  it('keeps counting cars when storing the pace fails', async () => {
+    const { service, paceService } = makeScanService({});
+    paceService.record.mockRejectedValue(new Error('boom'));
+    await expect(service['scanSubsessions'](1, 1, [5, 6], 'token')).resolves.toBe(2);
   });
 });
 

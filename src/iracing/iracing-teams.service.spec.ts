@@ -44,7 +44,7 @@ describe('IracingController.listTeams', () => {
   const make = () => {
     const list = vi.fn().mockResolvedValue([]);
     const stub = {} as never;
-    const controller = new IracingController(stub, stub, stub, stub, stub, stub, { list } as never, stub, stub);
+    const controller = new IracingController(stub, stub, stub, stub, stub, stub, { list } as never, stub, stub, stub);
     return { controller, list };
   };
 

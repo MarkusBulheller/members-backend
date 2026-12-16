@@ -23,7 +23,7 @@ export class IracingCarUsageStat {
   carName: string;
 
   /** e.g. "GT3" — from the same per-entry car_class_name each result already carries (see
-   * IracingService.fetchCarUsageForSubsession), not iRacing's global car catalog category. Lets
+   * IracingService.carUsageFromResult), not iRacing's global car catalog category. Lets
    * the tierlist split by class for a mixed-class series instead of one flat list. */
   @Column({ name: 'car_class', type: 'varchar', default: 'Unknown' })
   carClass: string;

@@ -21,6 +21,7 @@ import { User } from '../users/user.entity.js';
 import { CreateIracingTeamDto, UpdateIracingTeamDto } from './dto/update-iracing-team.dto.js';
 import { OAuthCallbackDto } from './dto/oauth-callback.dto.js';
 import { IracingCarUsageService } from './iracing-car-usage.service.js';
+import { IracingPaceService } from './iracing-pace.service.js';
 import { IracingCarsService } from './iracing-cars.service.js';
 import { IracingDriverLookupService } from './iracing-driver-lookup.service.js';
 import { IracingSeriesService } from './iracing-series.service.js';
@@ -42,6 +43,7 @@ export class IracingController {
     private readonly iracingTeamsService: IracingTeamsService,
     private readonly iracingCarUsageService: IracingCarUsageService,
     private readonly iracingStatsSyncService: IracingStatsSyncService,
+    private readonly iracingPaceService: IracingPaceService,
   ) {}
 
   @Post('link')
@@ -122,6 +124,12 @@ export class IracingController {
   @Get('series/:seasonId/car-usage/:raceWeekNum/summary')
   getCarUsageSummary(@Param('seasonId') seasonId: string, @Param('raceWeekNum') raceWeekNum: string) {
     return this.iracingCarUsageService.getEntriesScanned(Number(seasonId), Number(raceWeekNum));
+  }
+
+  /** Clean-lap qualifying and race pace per iRating group for one race week (tracked series only). */
+  @Get('series/:seasonId/pace/:raceWeekNum')
+  getPace(@Param('seasonId', ParseIntPipe) seasonId: number, @Param('raceWeekNum', ParseIntPipe) raceWeekNum: number) {
+    return this.iracingPaceService.getWeek(seasonId, raceWeekNum);
   }
 
   @Post('series/:seasonId/car-usage/sync-since')

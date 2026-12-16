@@ -10,6 +10,11 @@ import { IracingCarUsageService } from './iracing-car-usage.service.js';
 import { IracingCarsService } from './iracing-cars.service.js';
 import { IracingCar } from './iracing-car.entity.js';
 import { IracingDriverLookupService } from './iracing-driver-lookup.service.js';
+import { IracingPaceCatchUpService } from './iracing-pace-catch-up.service.js';
+import { IracingPaceSample } from './iracing-pace-sample.entity.js';
+import { IracingPaceScannedSubsession } from './iracing-pace-scanned-subsession.entity.js';
+import { IracingPaceWeek } from './iracing-pace-week.entity.js';
+import { IracingPaceService } from './iracing-pace.service.js';
 import { IracingRaceResultLookupService } from './iracing-race-result-lookup.service.js';
 import { IracingSeriesSeason } from './iracing-series-season.entity.js';
 import { IracingSeriesService } from './iracing-series.service.js';
@@ -33,6 +38,9 @@ import { IracingService } from './iracing.service.js';
       IracingTeamMember,
       IracingCarUsageStat,
       IracingCarUsageScannedSubsession,
+      IracingPaceSample,
+      IracingPaceScannedSubsession,
+      IracingPaceWeek,
       User,
     ]),
   ],
@@ -49,6 +57,8 @@ import { IracingService } from './iracing.service.js';
     IracingRaceResultLookupService,
     IracingCarUsageService,
     IracingCarUsageSyncService,
+    IracingPaceService,
+    IracingPaceCatchUpService,
   ],
   exports: [
     IracingRaceResultLookupService,

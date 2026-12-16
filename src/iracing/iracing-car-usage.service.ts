@@ -5,6 +5,7 @@ import { In, QueryFailedError, Repository } from 'typeorm';
 import { IracingAdminTokenService } from './iracing-admin-token.service.js';
 import { IracingCarUsageScannedSubsession } from './iracing-car-usage-scanned-subsession.entity.js';
 import { IracingCarUsageStat } from './iracing-car-usage-stat.entity.js';
+import { IracingPaceService } from './iracing-pace.service.js';
 import { IracingSeriesSeason } from './iracing-series-season.entity.js';
 import { IracingService } from './iracing.service.js';
 
@@ -45,6 +46,7 @@ export class IracingCarUsageService {
     private readonly scannedRepository: Repository<IracingCarUsageScannedSubsession>,
     private readonly iracingService: IracingService,
     private readonly adminTokenService: IracingAdminTokenService,
+    private readonly paceService: IracingPaceService,
   ) {}
 
   /** Runs `task` unless another scan is already in progress, in which case it resolves to
@@ -62,6 +64,20 @@ export class IracingCarUsageService {
 
   listTrackedSeasons(): Promise<IracingSeriesSeason[]> {
     return this.seasonsRepository.find({ where: { trackCarUsage: true }, order: { seriesName: 'ASC' } });
+  }
+
+  /** The tracked seasons plus the one before each: a catalog sync moves the tracking to the new season, and
+   * the finished one still has to be filled in (it is the only one with data then). */
+  async listTrackedAndPreviousSeasons(): Promise<IracingSeriesSeason[]> {
+    const tracked = await this.listTrackedSeasons();
+    if (tracked.length === 0) return [];
+    const archived = await this.seasonsRepository.find({ where: { seriesId: In(tracked.map((s) => s.seriesId)), active: false } });
+    const previous = tracked.flatMap((season) => {
+      // Season ids only grow, so the highest one below this season is the one before it.
+      const before = archived.filter((a) => a.seriesId === season.seriesId && a.seasonId < season.seasonId);
+      return before.length ? [before.reduce((a, b) => (b.seasonId > a.seasonId ? b : a))] : [];
+    });
+    return [...new Map([...tracked, ...previous].map((s) => [s.seasonId, s])).values()];
   }
 
   async setTracked(seasonId: number, tracked: boolean): Promise<IracingSeriesSeason> {
@@ -176,7 +192,8 @@ export class IracingCarUsageService {
   }
 
   /** Shared by scanSeason and scanSince — tallies every not-yet-seen subsession in the given list
-   * against (seasonId, raceWeekNum), same dedup/skip/error-handling rules either way. */
+   * against (seasonId, raceWeekNum) and stores its pace figures, both from the one downloaded result.
+   * Returns how many were newly counted for car usage. */
   private async scanSubsessions(
     seasonId: number,
     raceWeekNum: number,
@@ -185,26 +202,37 @@ export class IracingCarUsageService {
   ): Promise<number> {
     // One lookup for the whole batch instead of a findOne per subsession.
     const alreadyScanned = await this.loadScannedSubsessionIds(subsessionIds);
+    const alreadyPaced = await this.paceService.scannedAmong(subsessionIds);
 
     let countedCount = 0;
     for (const subsessionId of subsessionIds) {
-      if (alreadyScanned.has(subsessionId)) continue;
+      const needsCars = !alreadyScanned.has(subsessionId);
+      const needsPace = !alreadyPaced.has(subsessionId);
+      if (!needsCars && !needsPace) continue;
 
+      // One bad subsession shouldn't sink the whole scan — log and keep going. Deliberately
+      // NOT marked scanned (the transaction rolled back), so a later scan covering this range
+      // retries it.
       try {
-        const cars = await this.iracingService.fetchCarUsageForSubsession(accessToken, subsessionId);
-        // An empty result means the RACE simsession isn't scored yet (the event has started but
-        // the race itself is still running) — NOT that it never will be. Only mark it scanned once
-        // we've actually pulled cars from it, so the next scan (still within the lookback window)
-        // retries it instead of permanently skipping a race we just caught mid-session.
-        if (cars.length === 0) continue;
-        if (await this.recordSubsession(seasonId, raceWeekNum, subsessionId, cars)) {
-          countedCount += 1;
+        const raw = await this.iracingService.fetchSubsessionResult(accessToken, subsessionId);
+        if (!raw) continue;
+        if (needsCars) {
+          try {
+            const cars = this.iracingService.carUsageFromResult(raw, subsessionId);
+            // An empty result means the RACE simsession isn't scored yet (the event has started but
+            // the race itself is still running) — NOT that it never will be. Only mark it scanned once
+            // we've actually pulled cars from it, so the next scan (still within the lookback window)
+            // retries it instead of permanently skipping a race we just caught mid-session.
+            if (cars.length > 0 && (await this.recordSubsession(seasonId, raceWeekNum, subsessionId, cars))) {
+              countedCount += 1;
+            }
+          } catch (error) {
+            this.logger.warn(`Failed to count car usage for subsession ${subsessionId}: ${(error as Error).message}`);
+          }
         }
+        if (needsPace) await this.paceService.record(accessToken, seasonId, raceWeekNum, subsessionId, raw);
       } catch (error) {
-        // One bad subsession shouldn't sink the whole scan — log and keep going. Deliberately
-        // NOT marked scanned (the transaction rolled back), so a later scan covering this range
-        // retries it.
-        this.logger.warn(`Failed to fetch car usage for subsession ${subsessionId}: ${(error as Error).message}`);
+        this.logger.warn(`Failed to read subsession ${subsessionId}: ${(error as Error).message}`);
       }
     }
     return countedCount;
@@ -310,6 +338,13 @@ export class IracingCarUsageService {
       }
     }
     return null;
+  }
+
+  /** Every race week of the season that has started by `now`, with its dates. */
+  startedWeeks(season: IracingSeriesSeason, now: Date): { raceWeekNum: number; startDate: Date; weekEnd: Date }[] {
+    return season.schedule
+      .map((entry) => this.parseScheduleEntry(entry))
+      .filter((week): week is { raceWeekNum: number; startDate: Date; weekEnd: Date } => week !== null && week.startDate <= now);
   }
 
   /** Every race week that's actually started by `now` and hadn't already ended before `since` —

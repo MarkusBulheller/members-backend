@@ -307,6 +307,35 @@ ALTER TABLE iracing_cars ADD COLUMN IF NOT EXISTS free_with_subscription boolean
 ALTER TABLE iracing_tracks ADD COLUMN IF NOT EXISTS package_id integer NULL;
 ALTER TABLE iracing_tracks ADD COLUMN IF NOT EXISTS free_with_subscription boolean NOT NULL DEFAULT false;
 ALTER TABLE event_team_telemetry_state ADD COLUMN IF NOT EXISTS stint_change jsonb NULL;
+-- Pace by iRating (series page): clean-lap figures per driver and race, without names or ids.
+CREATE TABLE IF NOT EXISTS iracing_pace_samples (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  season_id integer NOT NULL,
+  race_week_num integer NOT NULL,
+  subsession_id integer NOT NULL,
+  car_id integer NOT NULL,
+  car_name varchar NOT NULL,
+  car_class varchar NOT NULL,
+  irating_group integer NOT NULL,
+  race_wet boolean NOT NULL,
+  race_lap_ms integer NULL,
+  race_laps integer NOT NULL DEFAULT 0,
+  quali_wet boolean NOT NULL,
+  quali_lap_ms integer NULL
+);
+CREATE INDEX IF NOT EXISTS idx_iracing_pace_samples_week ON iracing_pace_samples (season_id, race_week_num);
+CREATE TABLE IF NOT EXISTS iracing_pace_scanned_subsessions (
+  subsession_id integer PRIMARY KEY,
+  season_id integer NOT NULL,
+  scanned_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS iracing_pace_weeks (
+  season_id integer NOT NULL,
+  race_week_num integer NOT NULL,
+  passes integer NOT NULL DEFAULT 0,
+  done boolean NOT NULL DEFAULT false,
+  PRIMARY KEY (season_id, race_week_num)
+);
 ```
 
 ## Step 5. Restart the backend
@@ -518,4 +547,5 @@ Off for every team until you switch it on, per team.
 - Events announced to Discord before this release are not tracked, so their signup list in the Discord post will not update. Only events published after the release are.
 - A new race result can take up to 30 seconds to show in the dashboard stats (they are cached briefly).
 - The admin "import car usage since" button returns an error if a scan is already running. Try again after a minute.
+- Pace by iRating (series page) covers the series with **Track most-used cars** switched on. After the deploy it reads their races from week 1 by itself, a portion every ten minutes (about a day for a season; the log shows "Pace catch-up: N race(s) stored"). It needs an admin with a linked iRacing account, like the car stats. A catalog sync carries the switch over to the new season; the season before is still filled in, and is found on the Series page under **Show archived seasons**.
 - If the live connection cannot be established, the planner falls back to checking for changes every 15 seconds.

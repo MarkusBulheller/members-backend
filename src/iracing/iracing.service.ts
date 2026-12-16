@@ -683,7 +683,7 @@ export class IracingService {
 
   /** Every official *race* subsession (event_types=5 — confirmed live: leaving this off also
    * pulls back standalone practice/qualify subsessions with no RACE simsession in them at all,
-   * which fetchCarUsageForSubsession's "find RACE, else fall back to whatever's there" logic was
+   * which carUsageFromResult's "find RACE, else fall back to whatever's there" logic was
    * then silently mis-reading as a tiny field) for one series' race week whose start time falls in
    * the given window — powers IracingCarUsageSyncService's hourly car-usage scan. Mirrors the
    * community iracingdataapi Python client's result_search_series() (this endpoint's shape isn't
@@ -698,6 +698,17 @@ export class IracingService {
     startRangeBegin: Date,
     startRangeEnd: Date,
   ): Promise<number[]> {
+    return (await this.findRaceSubsessions(accessToken, seriesId, raceWeekNum, startRangeBegin, startRangeEnd)) ?? [];
+  }
+
+  /** searchSeriesResults that tells "no races" (empty) apart from "no usable answer" (null). */
+  async findRaceSubsessions(
+    accessToken: string,
+    seriesId: number,
+    raceWeekNum: number,
+    startRangeBegin: Date,
+    startRangeEnd: Date,
+  ): Promise<number[] | null> {
     const params = new URLSearchParams({
       series_id: String(seriesId),
       race_week_num: String(raceWeekNum),
@@ -710,10 +721,11 @@ export class IracingService {
       accessToken,
       `/results/search_series?${params.toString()}`,
     );
-    if (!raw) return [];
+    if (!raw) return null;
 
-    const chunkInfo = raw.data?.chunk_info ?? raw.chunk_info;
+    const chunkInfo = (raw.data?.chunk_info ?? raw.chunk_info) as { rows?: unknown } | undefined;
     const rows = await this.fetchChunkedRows(chunkInfo);
+    if (typeof chunkInfo?.rows === 'number' && rows.length < chunkInfo.rows) return null;
     return rows.map((r) => toNullableInt(r.subsession_id)).filter((id): id is number => id !== null);
   }
 
@@ -791,6 +803,11 @@ export class IracingService {
     return result;
   }
 
+  /** The whole /results/get answer of one race: car usage and pace are both read from it. */
+  async fetchSubsessionResult(accessToken: string, subsessionId: number): Promise<Record<string, unknown> | null> {
+    return this.fetchDataApi<Record<string, unknown>>(accessToken, `/results/get?subsession_id=${subsessionId}`);
+  }
+
   /** Which car every entry (one per team/driver, not deduplicated) raced in a session's Race — one
    * /results/get?subsession_id=X call, same as fetchRaceResult(), but returns every entry's car
    * instead of filtering down to one team's, for tallying series-wide car usage rather than
@@ -804,16 +821,7 @@ export class IracingService {
    * practice/qualify subsessions with no RACE simsession in them at all. event_types=5 there
    * should prevent this from happening in the first place; this is the second, independent guard
    * so a mismatch never gets counted instead of just skipped. */
-  async fetchCarUsageForSubsession(
-    accessToken: string,
-    subsessionId: number,
-  ): Promise<{ carId: number; carName: string; carClass: string }[]> {
-    const raw = await this.fetchDataApi<Record<string, unknown>>(
-      accessToken,
-      `/results/get?subsession_id=${subsessionId}`,
-    );
-    if (!raw) return [];
-
+  carUsageFromResult(raw: Record<string, unknown>, subsessionId: number): { carId: number; carName: string; carClass: string }[] {
     const sessionResultsArr = extractArray(raw, ['session_results']);
     const raceSession = sessionResultsArr.find(
       (s) => typeof s.simsession_name === 'string' && s.simsession_name.toUpperCase() === 'RACE',
@@ -836,6 +844,18 @@ export class IracingService {
       .filter(
         (r): r is { carId: number; carName: string; carClass: string } => r.carId !== null && r.carName !== null,
       );
+  }
+
+  /** Every lap of every driver of one session (/results/lap_chart_data). Null unless all of it arrived. */
+  async fetchLapChart(accessToken: string, subsessionId: number, simsessionNumber: number): Promise<Record<string, unknown>[] | null> {
+    const raw = await this.fetchDataApi<Record<string, unknown>>(
+      accessToken,
+      `/results/lap_chart_data?subsession_id=${subsessionId}&simsession_number=${simsessionNumber}`,
+    );
+    if (!raw) return null;
+    const info = raw.chunk_info as { rows?: unknown } | undefined;
+    const rows = await this.fetchChunkedRows(info);
+    return info && typeof info.rows === 'number' && rows.length === info.rows ? rows : null;
   }
 
   /** One team's full lap-by-lap history across every driver who drove it — used to reconstruct
@@ -1035,7 +1055,7 @@ export class IracingService {
  * the same field on a different endpoint; duplicated rather than shared since Events and Iracing
  * are deliberately decoupled modules. "Unknown" (rather than null) so callers can always key/group
  * by this without a null-check. */
-function normalizeCarClassName(carClassName: string | null): string {
+export function normalizeCarClassName(carClassName: string | null): string {
   if (!carClassName) return 'Unknown';
   const stripped = carClassName.replace(/\s+class$/i, '').trim();
   return stripped || carClassName;
