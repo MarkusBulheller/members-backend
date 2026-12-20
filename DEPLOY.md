@@ -336,6 +336,16 @@ CREATE TABLE IF NOT EXISTS iracing_pace_weeks (
   done boolean NOT NULL DEFAULT false,
   PRIMARY KEY (season_id, race_week_num)
 );
+-- A driver can be on several teams of a weekly series event: placements move from event_signups.event_team_id
+-- to a join table (existing placements are copied). The old column stays, unused, and can be dropped later.
+CREATE TABLE IF NOT EXISTS event_signup_teams (
+  signup_id uuid NOT NULL REFERENCES event_signups(id) ON DELETE CASCADE ON UPDATE CASCADE,
+  event_team_id uuid NOT NULL REFERENCES event_teams(id) ON DELETE CASCADE ON UPDATE CASCADE,
+  PRIMARY KEY (signup_id, event_team_id)
+);
+CREATE INDEX IF NOT EXISTS idx_event_signup_teams_signup ON event_signup_teams (signup_id);
+CREATE INDEX IF NOT EXISTS idx_event_signup_teams_team ON event_signup_teams (event_team_id);
+INSERT INTO event_signup_teams (signup_id, event_team_id) SELECT id, event_team_id FROM event_signups WHERE event_team_id IS NOT NULL ON CONFLICT DO NOTHING;
 ```
 
 ## Step 5. Restart the backend
@@ -546,6 +556,7 @@ Off for every team until you switch it on, per team.
 - Owned content: after the deploy, an admin runs "Sync from iRacing" once for both the car and the track catalog, so free content and packages are known. A member's owned cars and tracks are read when they link iRacing and on the weekly refresh. Members linked earlier get theirs at the next weekly refresh, or right away with "Re-sync now" on their profile. If iRacing stops sending it, the log shows "iRacing /member/info has no car_packages or track_packages".
 - Events announced to Discord before this release are not tracked, so their signup list in the Discord post will not update. Only events published after the release are.
 - A new race result can take up to 30 seconds to show in the dashboard stats (they are cached briefly).
+- Weekly series events: an admin can put a signed-up driver on several teams (one per start time they can do), and the planner warns when two of their races overlap. The SQL above must run **before** the new backend starts: it moves the placements. Special events still allow one team per driver.
 - The admin "import car usage since" button returns an error if a scan is already running. Try again after a minute.
 - Pace by iRating (series page) covers the series with **Track most-used cars** switched on. After the deploy it reads their races from week 1 by itself, a portion every ten minutes (about a day for a season; the log shows "Pace catch-up: N race(s) stored"). It needs an admin with a linked iRacing account, like the car stats. A catalog sync carries the switch over to the new season; the season before is still filled in, and is found on the Series page under **Show archived seasons**.
 - If the live connection cannot be established, the planner falls back to checking for changes every 15 seconds.

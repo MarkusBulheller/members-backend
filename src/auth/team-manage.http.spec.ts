@@ -47,8 +47,8 @@ const teams: Record<string, object> = {
   [RED_IN_OTHER_EVENT]: { id: RED_IN_OTHER_EVENT, eventId: OTHER_EVENT, iracingTeamId: 100, name: 'Red', carId: null, timeslotId: null },
 };
 const signups: Record<string, object> = {
-  [SIGNUP_RED]: { id: SIGNUP_RED, eventId: EVENT, eventTeamId: RED, carClass: 'GT3', carId: null, secondaryCarClass: null, notes: null },
-  [SIGNUP_BLUE]: { id: SIGNUP_BLUE, eventId: EVENT, eventTeamId: BLUE, carClass: 'GT3', carId: null, secondaryCarClass: null, notes: null },
+  [SIGNUP_RED]: { id: SIGNUP_RED, eventId: EVENT, eventTeamIds: [RED], carClass: 'GT3', carId: null, secondaryCarClass: null, notes: null },
+  [SIGNUP_BLUE]: { id: SIGNUP_BLUE, eventId: EVENT, eventTeamIds: [BLUE], carClass: 'GT3', carId: null, secondaryCarClass: null, notes: null },
 };
 const users: Record<string, { id: string; role: Role; status: UserStatus }> = {
   lead: { id: LEAD_RED, role: Role.MEMBER, status: UserStatus.APPROVED },
@@ -113,8 +113,8 @@ describe('team lead permissions over HTTP', () => {
           useValue: {
             findOne: async ({ where }: { where: { id: string } }) => signups[where.id] ?? null,
             // "is this user on this crew with a non-CANCELLED signup" - evaluates the Not(CANCELLED) operator
-            exists: async ({ where }: { where: { eventTeamId: string; userId: string; status: { value: string } } }) => {
-              const status = placements.get(`${where.eventTeamId}:${where.userId}`);
+            exists: async ({ where }: { where: { teams: { id: string }; userId: string; status: { value: string } } }) => {
+              const status = placements.get(`${where.teams.id}:${where.userId}`);
               return status !== undefined && status !== where.status.value;
             },
           },

@@ -100,7 +100,7 @@ function goodInput(): ReadinessInput {
       userId: u,
       name: `Driver ${u}`,
       status: 'CONFIRMED' as const,
-      eventTeamId: 't1',
+      eventTeamIds: ['t1'],
     })),
     guestSignups: [],
     rosters: { 500: [1001, 1002, 1003, 1004] },
@@ -613,7 +613,7 @@ describe('event.teams-exist and the checks that need teams', () => {
 describe('event.unplaced-drivers', () => {
   it('warns about confirmed signups not on any team', () => {
     const c = eventCheck(
-      evaluate((i) => i.signups.push({ userId: 'u9', name: 'Late Larry', status: 'CONFIRMED', eventTeamId: null })),
+      evaluate((i) => i.signups.push({ userId: 'u9', name: 'Late Larry', status: 'CONFIRMED', eventTeamIds: [] })),
       'event.unplaced-drivers',
     );
     expect(c.status).toBe('FAIL');
@@ -624,8 +624,8 @@ describe('event.unplaced-drivers', () => {
 
   it('ignores waitlisted and cancelled signups', () => {
     const result = evaluate((i) => {
-      i.signups.push({ userId: 'u8', name: 'Waiting', status: 'WAITLISTED', eventTeamId: null });
-      i.signups.push({ userId: 'u9', name: 'Gone', status: 'CANCELLED', eventTeamId: null });
+      i.signups.push({ userId: 'u8', name: 'Waiting', status: 'WAITLISTED', eventTeamIds: [] });
+      i.signups.push({ userId: 'u9', name: 'Gone', status: 'CANCELLED', eventTeamIds: [] });
     });
     expect(eventCheck(result, 'event.unplaced-drivers').status).toBe('PASS');
   });
@@ -635,7 +635,7 @@ describe('event.waitlisted', () => {
   it('is an INFO failure when someone is waitlisted', () => {
     expect(eventCheck(evaluate(), 'event.waitlisted').status).toBe('PASS');
     const c = eventCheck(
-      evaluate((i) => i.signups.push({ userId: 'u8', name: 'Waiting Wendy', status: 'WAITLISTED', eventTeamId: null })),
+      evaluate((i) => i.signups.push({ userId: 'u8', name: 'Waiting Wendy', status: 'WAITLISTED', eventTeamIds: [] })),
       'event.waitlisted',
     );
     expect(c.status).toBe('FAIL');
@@ -751,7 +751,7 @@ describe('summarizeChecks', () => {
   it('a blocker anywhere makes the overall summary BLOCKED while the other team stays READY', () => {
     const result = evaluate((i) => {
       i.teams.push({ ...goodTeam('t2', 'Team Two'), carId: null });
-      i.signups.push({ userId: 'x', name: 'x', status: 'CONFIRMED', eventTeamId: 't2' });
+      i.signups.push({ userId: 'x', name: 'x', status: 'CONFIRMED', eventTeamIds: ['t2'] });
     });
     expect(result.teams[0].summary.status).toBe('READY');
     expect(result.teams[1].summary.status).toBe('BLOCKED');

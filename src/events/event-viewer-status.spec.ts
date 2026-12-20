@@ -14,7 +14,7 @@ describe('computeViewerStatus', () => {
   });
 
   it('treats a cancelled signup as not signed up', () => {
-    const signup = { eventId: 'e', status: SignupStatus.CANCELLED, eventTeamId: 't1' };
+    const signup = { eventId: 'e', status: SignupStatus.CANCELLED, eventTeamIds: ['t1'] };
     expect(computeViewerStatus(EventStatus.PUBLISHED, signup)).toEqual({
       signedUp: false,
       onTeam: false,
@@ -23,7 +23,7 @@ describe('computeViewerStatus', () => {
   });
 
   it('flags a signed-up driver who is not on a team yet', () => {
-    const signup = { eventId: 'e', status: SignupStatus.CONFIRMED, eventTeamId: null };
+    const signup = { eventId: 'e', status: SignupStatus.CONFIRMED, eventTeamIds: [] };
     expect(computeViewerStatus(EventStatus.PUBLISHED, signup)).toEqual({
       signedUp: true,
       onTeam: false,
@@ -32,7 +32,7 @@ describe('computeViewerStatus', () => {
   });
 
   it('flags a driver placed on a team, but only marks raced once the event is completed', () => {
-    const signup = { eventId: 'e', status: SignupStatus.CONFIRMED, eventTeamId: 't1' };
+    const signup = { eventId: 'e', status: SignupStatus.CONFIRMED, eventTeamIds: ['t1'] };
     expect(computeViewerStatus(EventStatus.SIGNUPS_CLOSED, signup)).toEqual({
       signedUp: true,
       onTeam: true,
@@ -46,12 +46,12 @@ describe('computeViewerStatus', () => {
   });
 
   it('does not mark raced for a completed event the driver signed up for but was never placed on', () => {
-    const signup = { eventId: 'e', status: SignupStatus.CONFIRMED, eventTeamId: null };
+    const signup = { eventId: 'e', status: SignupStatus.CONFIRMED, eventTeamIds: [] };
     expect(computeViewerStatus(EventStatus.COMPLETED, signup).raced).toBe(false);
   });
 
   it('counts a waitlisted signup as signed up', () => {
-    const signup = { eventId: 'e', status: SignupStatus.WAITLISTED, eventTeamId: null };
+    const signup = { eventId: 'e', status: SignupStatus.WAITLISTED, eventTeamIds: [] };
     expect(computeViewerStatus(EventStatus.PUBLISHED, signup).signedUp).toBe(true);
   });
 });
@@ -64,8 +64,8 @@ describe('withViewerStatus', () => {
       { id: 'c', status: EventStatus.DRAFT },
     ];
     const signups = [
-      { eventId: 'a', status: SignupStatus.CONFIRMED, eventTeamId: null },
-      { eventId: 'b', status: SignupStatus.CONFIRMED, eventTeamId: 't' },
+      { eventId: 'a', status: SignupStatus.CONFIRMED, eventTeamIds: [] },
+      { eventId: 'b', status: SignupStatus.CONFIRMED, eventTeamIds: ['t'] },
     ];
     const result = withViewerStatus(events, signups);
     expect(result.map((e) => e.viewer)).toEqual([
@@ -80,7 +80,7 @@ describe('EventsService viewer status', () => {
   function makeService(events: { id: string; status: EventStatus }[]) {
     const eventsRepository = { find: vi.fn().mockResolvedValue(events) };
     const signupsRepository = {
-      find: vi.fn().mockResolvedValue([{ id: 's1', eventId: 'e2', status: SignupStatus.CONFIRMED, eventTeamId: 't1' }]),
+      find: vi.fn().mockResolvedValue([{ id: 's1', eventId: 'e2', status: SignupStatus.CONFIRMED, eventTeamIds: ['t1'] }]),
     };
     const stub = {} as never;
     const service = new EventsService(
@@ -124,8 +124,8 @@ describe('EventsService viewer status', () => {
     const event = { id: 'e2', status: EventStatus.COMPLETED, timeslots: [] };
     (service as unknown as { findRawByIdOrThrow: unknown }).findRawByIdOrThrow = vi.fn().mockResolvedValue(event);
     signupsRepository.find.mockResolvedValue([
-      { id: 's1', userId: 'someone-else', status: SignupStatus.CONFIRMED, eventTeamId: 't9' },
-      { id: 's2', userId: 'user-1', status: SignupStatus.CONFIRMED, eventTeamId: 't1' },
+      { id: 's1', userId: 'someone-else', status: SignupStatus.CONFIRMED, eventTeamIds: ['t9'] },
+      { id: 's2', userId: 'user-1', status: SignupStatus.CONFIRMED, eventTeamIds: ['t1'] },
     ]);
 
     const detail = await service.findByIdForViewer('e2', false, 'user-1');

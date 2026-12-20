@@ -43,6 +43,8 @@ const EXPECTED: Record<string, Kind> = {
   'EventsController.updateSignupDetails': lead({ from: 'signupParam', restrict: 'signup' }),
   // Moving drivers between teams stays admin-only.
   'EventsController.assignSignupTeam': 'ADMIN',
+  'EventsController.placeSignupOnTeam': 'ADMIN',
+  'EventsController.removeSignupFromTeam': 'ADMIN',
   'EventsController.deleteSignup': 'ADMIN',
   'PublicEventsController.findPublicUpcoming': 'PUBLIC',
   'ReadinessController.getReadiness': 'MEMBER',

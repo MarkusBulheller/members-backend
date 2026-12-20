@@ -374,7 +374,7 @@ export class EventTeamThreadService {
    * Only APPROVED members with a Discord id carry a `discordId`. */
   private async loadDrivers(teamId: string): Promise<StarterDriver[]> {
     const [signups, dummies] = await Promise.all([
-      this.signupsRepository.find({ where: { eventTeamId: teamId, status: Not(SignupStatus.CANCELLED) } }),
+      this.signupsRepository.find({ where: { teams: { id: teamId }, status: Not(SignupStatus.CANCELLED) } }),
       this.dummiesRepository.find({ where: { eventTeamId: teamId } }),
     ]);
     const userIds = [...new Set(signups.map((s) => s.userId))];

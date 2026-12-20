@@ -16,14 +16,15 @@ export interface EventViewerStatus {
 export interface ViewerSignupLike {
   eventId: string;
   status: SignupStatus;
-  eventTeamId: string | null;
+  /** Ids of the teams the signup is placed on (empty when none). */
+  eventTeamIds?: string[];
 }
 
 export const NO_VIEWER_STATUS: EventViewerStatus = { signedUp: false, onTeam: false, raced: false };
 
 export function computeViewerStatus(eventStatus: EventStatus, signup: ViewerSignupLike | undefined): EventViewerStatus {
   if (!signup || signup.status === SignupStatus.CANCELLED) return { ...NO_VIEWER_STATUS };
-  const onTeam = signup.eventTeamId !== null && signup.eventTeamId !== undefined;
+  const onTeam = (signup.eventTeamIds?.length ?? 0) > 0;
   return { signedUp: true, onTeam, raced: onTeam && eventStatus === EventStatus.COMPLETED };
 }
 

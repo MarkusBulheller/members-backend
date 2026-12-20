@@ -82,7 +82,7 @@ export class ReadinessService {
     if (isAdmin) return result;
 
     const myTeamIds = new Set(
-      input.signups.flatMap((s) => (s.userId === viewerUserId && s.status !== 'CANCELLED' && s.eventTeamId ? [s.eventTeamId] : [])),
+      input.signups.flatMap((s) => (s.userId === viewerUserId && s.status !== 'CANCELLED' ? s.eventTeamIds : [])),
     );
     // What members own is for admins and team leads only: other members don't see the ownership check.
     const ledTeamIds = new Set(
@@ -163,7 +163,7 @@ export class ReadinessService {
     const carTankById = new Map(cars.map((c) => [c.id, c.tankCapacityLiters]));
     const carNameById = new Map(cars.map((c) => [c.id, c.name]));
     // iRacing: who owns the event's track and their team's car (only shown to admins and the team's leads).
-    const memberUserIds = [...new Set(signups.filter((s) => s.eventTeamId !== null && s.status !== SignupStatus.CANCELLED).map((s) => s.userId))];
+    const memberUserIds = [...new Set(signups.filter((s) => s.eventTeamIds.length > 0 && s.status !== SignupStatus.CANCELLED).map((s) => s.userId))];
     const owned = event.sim === Sim.IRACING ? await this.ownedContent.statusesForUsers(memberUserIds, event.trackId ?? null, carIds) : null;
     const ownsFor = (userId: string, carId: string | null) =>
       owned
@@ -183,7 +183,12 @@ export class ReadinessService {
     const dummiesByTeam = byTeam(dummies);
     const stintsByTeam = byTeam(stints);
     const settingsByTeam = byTeam(driverSettings);
-    const membersByTeam = byTeam(signups.filter((s) => s.eventTeamId !== null && s.status !== SignupStatus.CANCELLED) as (EventSignup & { eventTeamId: string })[]);
+    // A driver placed on several teams is a member of each of them.
+    const membersByTeam = new Map<string, EventSignup[]>();
+    for (const s of signups) {
+      if (s.status === SignupStatus.CANCELLED) continue;
+      for (const id of s.eventTeamIds) membersByTeam.set(id, [...(membersByTeam.get(id) ?? []), s]);
+    }
 
     return {
       now: new Date(),
@@ -258,7 +263,7 @@ export class ReadinessService {
         userId: s.userId,
         name: nameForUser(s.userId),
         status: s.status,
-        eventTeamId: s.eventTeamId,
+        eventTeamIds: s.eventTeamIds,
       })),
       guestSignups: guestSignups.map((g) => {
         const profile = profileById.get(g.driverProfileId);

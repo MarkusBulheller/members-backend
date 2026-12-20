@@ -138,7 +138,8 @@ export interface ReadinessSignupInput {
   userId: string;
   name: string;
   status: 'CONFIRMED' | 'WAITLISTED' | 'CANCELLED';
-  eventTeamId: string | null;
+  /** Every team the driver is placed on (several only on a weekly series event). */
+  eventTeamIds: string[];
 }
 
 export interface ReadinessGuestSignupInput {

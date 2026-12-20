@@ -9,6 +9,7 @@ import {
   ManyToOne,
   PrimaryGeneratedColumn,
   type Relation,
+  RelationId,
 } from 'typeorm';
 import { SignupStatus } from '../common/enums/signup-status.enum.js';
 import { EventTeam } from './event-team.entity.js';
@@ -78,16 +79,21 @@ export class EventSignup {
   @Column({ type: 'text', nullable: true })
   notes: string | null;
 
-  /** Which car/crew (see EventTeam) this driver has been placed on by an admin — null until
-   * assigned. A real relation (not a plain column, unlike carId/userId above) so deleting a team
-   * automatically clears this back to null rather than leaving a dangling reference. */
-  @ManyToOne(() => EventTeam, { onDelete: 'SET NULL', nullable: true })
-  @JoinColumn({ name: 'event_team_id' })
-  eventTeam: Relation<EventTeam> | null;
+  /** Which cars/crews (see EventTeam) this driver has been placed on by an admin — empty until
+   * assigned. A special event allows one crew per driver; a weekly series event any number (one per
+   * start time they can do). A real many-to-many relation (join table event_signup_teams) so deleting a
+   * team automatically drops it from the drivers' placements rather than leaving a dangling reference. */
+  @ManyToMany(() => EventTeam)
+  @JoinTable({
+    name: 'event_signup_teams',
+    joinColumn: { name: 'signup_id' },
+    inverseJoinColumn: { name: 'event_team_id' },
+  })
+  teams: Relation<EventTeam>[];
 
-  @Index('idx_event_signups_event_team_id')
-  @Column({ name: 'event_team_id', type: 'uuid', nullable: true })
-  eventTeamId: string | null;
+  /** The ids of `teams`, loaded with every find (no join needed) and sent to the portal. */
+  @RelationId((signup: EventSignup) => signup.teams)
+  eventTeamIds: string[];
 
   @CreateDateColumn({ name: 'signed_up_at', type: 'timestamptz' })
   signedUpAt: Date;

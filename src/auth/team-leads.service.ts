@@ -61,7 +61,7 @@ export class TeamLeadsService {
     if (unique.length > 0) {
       const approved = await this.users.find({ where: { id: In(unique), status: UserStatus.APPROVED } });
       const placed = await this.signups.find({
-        where: { eventTeamId, userId: In(unique), status: Not(SignupStatus.CANCELLED) },
+        where: { teams: { id: eventTeamId }, userId: In(unique), status: Not(SignupStatus.CANCELLED) },
       });
       const approvedIds = new Set(approved.map((user) => user.id));
       const placedIds = new Set(placed.map((signup) => signup.userId));
@@ -94,10 +94,10 @@ export class TeamLeadsService {
     const approved = await this.users.exists({ where: { id: userId, status: UserStatus.APPROVED } });
     if (!approved) return [];
     const placed = await this.signups.find({
-      where: { userId, eventTeamId: In(rows.map((row) => row.eventTeamId)), status: Not(SignupStatus.CANCELLED) },
-      select: { id: true, eventTeamId: true },
+      where: { userId, teams: { id: In(rows.map((row) => row.eventTeamId)) }, status: Not(SignupStatus.CANCELLED) },
+      relations: { teams: true },
     });
-    const placedOn = new Set(placed.map((signup) => signup.eventTeamId));
+    const placedOn = new Set(placed.flatMap((signup) => signup.teams.map((team) => team.id)));
     return rows.map((row) => row.eventTeamId).filter((id) => placedOn.has(id));
   }
 }

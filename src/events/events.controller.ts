@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Put, UseGuards } from '@nestjs/common';
 import { TeamManage } from '../auth/team-manage.guard.js';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
@@ -142,6 +142,32 @@ export class EventsController {
     @CurrentUser() user: User,
   ) {
     return this.eventsService.assignSignupTeam(id, signupId, dto.eventTeamId, user.id);
+  }
+
+  /** Adds one team to the driver's placements (weekly series events: they can race on several). */
+  @Put(':id/signups/:signupId/teams/:teamId')
+  @UseGuards(RolesGuard)
+  @Roles(Role.ADMIN)
+  placeSignupOnTeam(
+    @Param('id') id: string,
+    @Param('signupId', ParseUUIDPipe) signupId: string,
+    @Param('teamId', ParseUUIDPipe) teamId: string,
+    @CurrentUser() user: User,
+  ) {
+    return this.eventsService.placeSignupOnTeam(id, signupId, teamId, user.id);
+  }
+
+  /** Takes the driver off one team, keeping their other placements. */
+  @Delete(':id/signups/:signupId/teams/:teamId')
+  @UseGuards(RolesGuard)
+  @Roles(Role.ADMIN)
+  removeSignupFromTeam(
+    @Param('id') id: string,
+    @Param('signupId', ParseUUIDPipe) signupId: string,
+    @Param('teamId', ParseUUIDPipe) teamId: string,
+    @CurrentUser() user: User,
+  ) {
+    return this.eventsService.removeSignupFromTeam(id, signupId, teamId, user.id);
   }
 
   @Delete(':id/signups/:signupId')

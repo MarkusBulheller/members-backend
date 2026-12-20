@@ -12,7 +12,8 @@ import type { User } from '../users/user.entity.js';
 
 /** Where the guard finds the event team a request is about:
  * - `teamParam`   - `:teamId` in the URL (`/events/:eventId/teams/:teamId/...`), the default;
- * - `signupParam` - `:signupId` in the URL: the team the signup is currently ON;
+ * - `signupParam` - `:signupId` in the URL: a team the signup is currently ON (when it is on several, the
+ *                    one the user leads);
  * - `body`        - `eventTeamId` in the request body (routes that assign a team). */
 export type TeamManageFrom = 'teamParam' | 'signupParam' | 'body';
 
@@ -50,7 +51,7 @@ function norm(value: unknown): unknown {
 /**
  * Who may manage (plan) an event team: ADMIN always; otherwise an APPROVED user who is a lead of
  * THAT event team (one crew of one event) AND is currently placed on it (has a non-cancelled
- * signup with eventTeamId = that team). A lead moved off the crew or whose signup was cancelled
+ * signup placed on that team). A lead moved off the crew or whose signup was cancelled
  * is denied immediately. Everything else is denied: a missing/invalid id, a team of another
  * event, another crew's lead, a plain member. The iRacing team of the crew plays no role.
  * Lookups are memoised per request object only (no long-lived cache), so a lead change or a
@@ -81,7 +82,7 @@ export class TeamManagePolicy {
     if (!isLead) throw new ForbiddenException(DENIED);
     const isPlaced = await this.cached(request, `placed:${team.id}:${user.id}`, () =>
       this.signups.exists({
-        where: { eventTeamId: team.id, userId: user.id, status: Not(SignupStatus.CANCELLED) },
+        where: { teams: { id: team.id }, userId: user.id, status: Not(SignupStatus.CANCELLED) },
       }),
     );
     if (!isPlaced) throw new ForbiddenException(DENIED);
@@ -106,7 +107,7 @@ export class TeamManagePolicy {
       const signup = await this.findSignup(request, signupId);
       if (!signup) return null;
       if (urlEventId && signup.eventId !== urlEventId) return null;
-      teamId = signup.eventTeamId;
+      teamId = await this.teamOfSignupLedBy(request, signup.eventTeamIds ?? []);
     } else {
       teamId = (request.body as { eventTeamId?: unknown } | undefined)?.eventTeamId;
     }
@@ -116,6 +117,19 @@ export class TeamManagePolicy {
     if (!team) return null;
     if (urlEventId && team.eventId !== urlEventId) return null;
     return team;
+  }
+
+  /** Of the teams a signup is on, the one the requesting user leads; otherwise the first (the lead check
+   * then denies). */
+  private async teamOfSignupLedBy(request: TeamManageRequest, teamIds: string[]): Promise<string | undefined> {
+    const userId = request.user?.id;
+    if (userId && teamIds.length > 1) {
+      for (const id of teamIds) {
+        const leads = await this.cached(request, `lead:${id}:${userId}`, () => this.leads.exists({ where: { eventTeamId: id, userId } }));
+        if (leads) return id;
+      }
+    }
+    return teamIds[0];
   }
 
   private findSignup(request: TeamManageRequest, signupId: string): Promise<EventSignup | null> {

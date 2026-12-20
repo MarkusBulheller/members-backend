@@ -34,8 +34,8 @@ function makePolicy(world: World = {}) {
     [TEAM_NO_IRACING]: { id: TEAM_NO_IRACING, eventId: EVENT, iracingTeamId: null, name: 'Blue', carId: null, timeslotId: null },
   };
   const signups = world.signups ?? {
-    [SIGNUP]: { id: SIGNUP, eventId: EVENT, eventTeamId: TEAM, carId: null, carClass: 'GT3', secondaryCarClass: null, notes: null },
-    [SIGNUP_UNASSIGNED]: { id: SIGNUP_UNASSIGNED, eventId: EVENT, eventTeamId: null, carId: null, carClass: null, secondaryCarClass: null, notes: null },
+    [SIGNUP]: { id: SIGNUP, eventId: EVENT, eventTeamIds: [TEAM], carId: null, carClass: 'GT3', secondaryCarClass: null, notes: null },
+    [SIGNUP_UNASSIGNED]: { id: SIGNUP_UNASSIGNED, eventId: EVENT, eventTeamIds: [], carId: null, carClass: null, secondaryCarClass: null, notes: null },
   };
   const leadSet = new Set(world.leads ?? [`${TEAM}:${LEAD_USER}`]);
   const placed = world.placed ?? { [`${TEAM}:${LEAD_USER}`]: 'CONFIRMED' };
@@ -43,8 +43,8 @@ function makePolicy(world: World = {}) {
   const signupsRepo = {
     findOne: vi.fn(async ({ where }: { where: { id: string } }) => signups[where.id] ?? null),
     // The policy asks "is this user on this crew with a non-CANCELLED signup" - evaluate the Not(CANCELLED) operator.
-    exists: vi.fn(async ({ where }: { where: { eventTeamId: string; userId: string; status: { value: string } } }) => {
-      const status = placed[`${where.eventTeamId}:${where.userId}`];
+    exists: vi.fn(async ({ where }: { where: { teams: { id: string }; userId: string; status: { value: string } } }) => {
+      const status = placed[`${where.teams.id}:${where.userId}`];
       return status !== undefined && status !== where.status.value;
     }),
   };

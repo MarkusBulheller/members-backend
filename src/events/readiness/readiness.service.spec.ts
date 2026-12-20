@@ -63,10 +63,10 @@ function build({ event, forecast }: Setup = {}) {
     driverSettings: repo([]),
     dummies: repo([]),
     signups: repo([
-      { userId: 'u1', status: 'CONFIRMED', eventTeamId: 't1', availableHours: [] },
-      { userId: 'u2', status: 'CONFIRMED', eventTeamId: 't2', availableHours: [] },
-      { userId: 'u3', status: 'CONFIRMED', eventTeamId: null, availableHours: [] },
-      { userId: 'u4', status: 'CANCELLED', eventTeamId: 't1', availableHours: [] },
+      { userId: 'u1', status: 'CONFIRMED', eventTeamIds: ['t1'], availableHours: [] },
+      { userId: 'u2', status: 'CONFIRMED', eventTeamIds: ['t2'], availableHours: [] },
+      { userId: 'u3', status: 'CONFIRMED', eventTeamIds: [], availableHours: [] },
+      { userId: 'u4', status: 'CANCELLED', eventTeamIds: ['t1'], availableHours: [] },
     ]),
     guests: repo([]),
     profiles: repo([

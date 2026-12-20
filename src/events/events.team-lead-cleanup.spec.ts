@@ -12,7 +12,7 @@ const USER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 function makeService(opts: { signup?: Record<string, unknown> | null; leadDeleteFails?: boolean } = {}) {
   const signup =
     opts.signup === undefined
-      ? { id: SIGNUP, eventId: EVENT, userId: USER, eventTeamId: CREW_A, status: SignupStatus.CONFIRMED }
+      ? { id: SIGNUP, eventId: EVENT, userId: USER, eventTeamIds: [CREW_A], status: SignupStatus.CONFIRMED }
       : opts.signup && { ...opts.signup };
   const signupsRepository = {
     findOne: vi.fn().mockResolvedValue(signup),
@@ -57,11 +57,11 @@ describe('EventsService: lead cleanup when a driver leaves a crew', () => {
 
   it('re-assigning to the same crew or placing a previously unplaced signup keeps leads untouched', async () => {
     const same = makeService();
-    same.signupsRepository.findOne.mockResolvedValue({ id: SIGNUP, eventId: EVENT, userId: USER, eventTeamId: CREW_B });
+    same.signupsRepository.findOne.mockResolvedValue({ id: SIGNUP, eventId: EVENT, userId: USER, eventTeamIds: [CREW_B] });
     await same.service.assignSignupTeam(EVENT, SIGNUP, CREW_B);
     expect(same.leads.delete).not.toHaveBeenCalled();
 
-    const fresh = makeService({ signup: { id: SIGNUP, eventId: EVENT, userId: USER, eventTeamId: null } });
+    const fresh = makeService({ signup: { id: SIGNUP, eventId: EVENT, userId: USER, eventTeamIds: [] } });
     await fresh.service.assignSignupTeam(EVENT, SIGNUP, CREW_B);
     expect(fresh.leads.delete).not.toHaveBeenCalled();
   });
@@ -91,7 +91,7 @@ describe('EventsService: lead cleanup when a driver leaves a crew', () => {
 
   it('a signup that is on no crew has nothing to clean up', async () => {
     const { service, leads } = makeService({
-      signup: { id: SIGNUP, eventId: EVENT, userId: USER, eventTeamId: null, status: SignupStatus.CONFIRMED },
+      signup: { id: SIGNUP, eventId: EVENT, userId: USER, eventTeamIds: [], status: SignupStatus.CONFIRMED },
     });
     await service.cancelSignup(EVENT, USER);
     await service.deleteSignup(EVENT, SIGNUP);

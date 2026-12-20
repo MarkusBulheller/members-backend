@@ -34,7 +34,7 @@ function makeService(opts: Opts = {}) {
   const eventTeams = {
     findOne: vi.fn().mockResolvedValue(opts.team === undefined ? { id: TEAM, eventId: EVENT } : opts.team),
   };
-  const signups = { find: vi.fn().mockResolvedValue((opts.placed ?? []).map((userId) => ({ userId, eventTeamId: TEAM }))) };
+  const signups = { find: vi.fn().mockResolvedValue((opts.placed ?? []).map((userId) => ({ userId, teams: [{ id: TEAM }] }))) };
   const users = {
     find: vi.fn().mockResolvedValue((opts.approved ?? []).map((id) => ({ id }))),
     exists: vi.fn().mockResolvedValue(opts.userApproved ?? true),
@@ -97,7 +97,7 @@ describe('TeamLeadsService', () => {
     const { service, signups } = makeService({ approved: [U1], placed: [U1] });
     await service.replaceForEventTeam(EVENT, TEAM, [U1]);
     const where = signups.find.mock.calls[0][0].where;
-    expect(where.eventTeamId).toBe(TEAM);
+    expect(where.teams).toEqual({ id: TEAM });
     expect(where.status.type).toBe('not');
     expect(where.status.value).toBe('CANCELLED');
   });
@@ -130,7 +130,7 @@ describe('TeamLeadsService', () => {
 
     it('returns only the led crews the user is still placed on (moved-off / cancelled ones drop out)', async () => {
       const { service, signups } = makeService({ rows: [{ eventTeamId: TEAM }, { eventTeamId: TEAM_B }] });
-      signups.find.mockResolvedValue([{ id: 's1', eventTeamId: TEAM }]);
+      signups.find.mockResolvedValue([{ id: 's1', teams: [{ id: TEAM }] }]);
       await expect(service.eventTeamIdsLedBy(U1)).resolves.toEqual([TEAM]);
       const where = signups.find.mock.calls[0][0].where;
       expect(where.userId).toBe(U1);

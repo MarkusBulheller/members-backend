@@ -580,7 +580,7 @@ function evaluateEventChecks(input: ReadinessInput, intervals: DriverInterval[])
   );
 
   const confirmedUnplaced = input.signups.filter(
-    (s) => s.status === 'CONFIRMED' && (s.eventTeamId === null || !teamIds.has(s.eventTeamId)),
+    (s) => s.status === 'CONFIRMED' && !s.eventTeamIds.some((id) => teamIds.has(id)),
   );
   checks.push(
     noTeams

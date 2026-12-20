@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -36,6 +37,7 @@ import { EventTeam } from './event-team.entity.js';
 import { EventTeamStint } from './event-team-stint.entity.js';
 import { EventTimeslot } from './event-timeslot.entity.js';
 import { Event } from './event.entity.js';
+import { teamIdsOf } from './signup-teams.js';
 import { ALL_TEAMS, TeamPlanEventsService } from './team-plan-events.service.js';
 import { tyreStopSeconds } from './tyre-change.util.js';
 
@@ -160,6 +162,10 @@ export class EventsService implements OnModuleDestroy {
         `Removing team lead ${userId} of crew ${eventTeamId} failed: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
+  }
+
+  private async dropLeads(eventTeamIds: string[], userId: string): Promise<void> {
+    for (const eventTeamId of eventTeamIds) await this.dropLead(eventTeamId, userId);
   }
 
   /** Every team this driver has at least one stint in, for an event that's live or still to come
@@ -364,7 +370,7 @@ export class EventsService implements OnModuleDestroy {
     if (!viewerUserId || events.length === 0) return [];
     return this.signupsRepository.find({
       where: { userId: viewerUserId, eventId: In(events.map((e) => e.id)) },
-      select: { id: true, eventId: true, status: true, eventTeamId: true },
+      select: { id: true, eventId: true, status: true },
     });
   }
 
@@ -512,8 +518,8 @@ export class EventsService implements OnModuleDestroy {
   private async saveSignup(signup: EventSignup, actorUserId?: string): Promise<EventSignup> {
     const saved = await this.signupsRepository.save(signup);
     this.scheduleAnnouncementRefresh(saved.eventId);
-    // A signup only shows on the plan of the team it is placed on.
-    if (saved.eventTeamId) this.planEvents?.emit(saved.eventId, saved.eventTeamId, 'drivers', actorUserId);
+    // A signup only shows on the plans of the teams it is placed on.
+    for (const teamId of teamIdsOf(saved)) this.planEvents?.emit(saved.eventId, teamId, 'drivers', actorUserId);
     return saved;
   }
 
@@ -630,7 +636,8 @@ export class EventsService implements OnModuleDestroy {
 
     if (existing) {
       existing.status = SignupStatus.CONFIRMED;
-      existing.eventTeamId = team?.id ?? null;
+      existing.teams = team ? [team] : [];
+      existing.eventTeamIds = team ? [team.id] : [];
       if (teamSlot && existing.timeslots.length === 0) existing.timeslots = [teamSlot];
       return this.saveSignup(existing, actorUserId);
     }
@@ -640,7 +647,8 @@ export class EventsService implements OnModuleDestroy {
         eventId,
         userId: dto.userId,
         status: SignupStatus.CONFIRMED,
-        eventTeamId: team?.id ?? null,
+        teams: team ? [team] : [],
+        eventTeamIds: team ? [team.id] : [],
         timeslots: teamSlot ? [teamSlot] : [],
         availableHours: [],
       }),
@@ -698,33 +706,72 @@ export class EventsService implements OnModuleDestroy {
     });
   }
 
-  /** Places (or unplaces, if `eventTeamId` is null) a driver's signup onto one of the event's
-   * teams — see EventTeam. Cross-checks the team belongs to the same event so a stray/forged id
-   * can't attach a driver's roster entry to another event's crew. */
+  /** Puts a driver's signup on exactly this team (and nowhere else), or — when `eventTeamId` is null —
+   * on no team. See placeSignupOnTeam() / removeSignupFromTeam() to change one placement only. */
   async assignSignupTeam(
     eventId: string,
     signupId: string,
     eventTeamId: string | null,
     actorUserId?: string,
   ): Promise<EventSignup> {
+    return this.setSignupTeams(eventId, signupId, eventTeamId === null ? [] : [eventTeamId], actorUserId);
+  }
+
+  /** Adds a team to the driver's placements. A weekly series event lets a driver race on several crews
+   * (one per start time they can do); a special event keeps one crew per driver, so there the new team
+   * replaces the old one. */
+  async placeSignupOnTeam(eventId: string, signupId: string, eventTeamId: string, actorUserId?: string): Promise<EventSignup> {
+    const signup = await this.findSignupOrThrow(eventId, signupId);
+    const weekly = await this.isWeekly(eventId);
+    const current = teamIdsOf(signup);
+    return this.setSignupTeams(eventId, signupId, weekly ? [...new Set([...current, eventTeamId])] : [eventTeamId], actorUserId);
+  }
+
+  /** Takes the driver off one team, keeping their other placements. */
+  async removeSignupFromTeam(eventId: string, signupId: string, eventTeamId: string, actorUserId?: string): Promise<EventSignup> {
+    const signup = await this.findSignupOrThrow(eventId, signupId);
+    return this.setSignupTeams(eventId, signupId, teamIdsOf(signup).filter((id) => id !== eventTeamId), actorUserId);
+  }
+
+  private async findSignupOrThrow(eventId: string, signupId: string): Promise<EventSignup> {
     const signup = await this.signupsRepository.findOne({ where: { id: signupId, eventId } });
-    if (!signup) {
-      throw new NotFoundException('Signup not found');
+    if (!signup) throw new NotFoundException('Signup not found');
+    return signup;
+  }
+
+  private async isWeekly(eventId: string): Promise<boolean> {
+    const event = await this.eventsRepository.findOne({ where: { id: eventId }, select: { id: true, kind: true } });
+    return event?.kind === EventKind.WEEKLY;
+  }
+
+  /** Replaces the driver's placements with `teamIds`. Cross-checks every team belongs to the same event
+   * so a stray/forged id can't attach a driver's roster entry to another event's crew; a special event
+   * takes one team at most. A lead who is no longer on their crew stops being its lead. */
+  private async setSignupTeams(
+    eventId: string,
+    signupId: string,
+    teamIds: string[],
+    actorUserId?: string,
+  ): Promise<EventSignup> {
+    const signup = await this.findSignupOrThrow(eventId, signupId);
+    const wanted = [...new Set(teamIds)];
+    const teams: EventTeam[] = [];
+    for (const id of wanted) {
+      const team = await this.eventTeamsRepository.findOne({ where: { id, eventId } });
+      if (!team) throw new NotFoundException('Team not found for this event');
+      teams.push(team);
     }
-    if (eventTeamId !== null) {
-      const team = await this.eventTeamsRepository.findOne({ where: { id: eventTeamId, eventId } });
-      if (!team) {
-        throw new NotFoundException('Team not found for this event');
-      }
+    if (wanted.length > 1 && !(await this.isWeekly(eventId))) {
+      throw new BadRequestException('Only a weekly series event lets a driver race on more than one team');
     }
-    const previousTeamId = signup.eventTeamId;
-    signup.eventTeamId = eventTeamId;
+    const previous = teamIdsOf(signup);
+    signup.teams = teams;
     const saved = await this.signupsRepository.save(signup);
-    if (previousTeamId && previousTeamId !== eventTeamId) await this.dropLead(previousTeamId, signup.userId);
-    // Both crews' plans change: one loses the driver, the other gains them.
-    for (const teamId of new Set([previousTeamId, eventTeamId])) {
-      if (teamId) this.planEvents?.emit(eventId, teamId, 'drivers', actorUserId);
-    }
+    saved.eventTeamIds = wanted;
+    await this.dropLeads(previous.filter((id) => !wanted.includes(id)), signup.userId);
+    // Every crew whose driver list changed: the ones that lost the driver and the ones that gained them.
+    const changed = [...previous.filter((id) => !wanted.includes(id)), ...wanted.filter((id) => !previous.includes(id))];
+    for (const teamId of changed) this.planEvents?.emit(eventId, teamId, 'drivers', actorUserId);
     return saved;
   }
 
@@ -736,7 +783,7 @@ export class EventsService implements OnModuleDestroy {
 
     signup.status = SignupStatus.CANCELLED;
     await this.saveSignup(signup, userId);
-    await this.dropLead(signup.eventTeamId, signup.userId);
+    await this.dropLeads(teamIdsOf(signup), signup.userId);
   }
 
   async adminOverrideSignup(signupId: string, status: SignupStatus, actorUserId?: string): Promise<EventSignup> {
@@ -747,7 +794,7 @@ export class EventsService implements OnModuleDestroy {
 
     signup.status = status;
     const saved = await this.saveSignup(signup, actorUserId);
-    if (status === SignupStatus.CANCELLED) await this.dropLead(signup.eventTeamId, signup.userId);
+    if (status === SignupStatus.CANCELLED) await this.dropLeads(teamIdsOf(signup), signup.userId);
     return saved;
   }
 
@@ -759,7 +806,7 @@ export class EventsService implements OnModuleDestroy {
     if (result.affected === 0) {
       throw new NotFoundException('Signup not found');
     }
-    if (existing) await this.dropLead(existing.eventTeamId, existing.userId);
+    if (existing) await this.dropLeads(teamIdsOf(existing), existing.userId);
     this.scheduleAnnouncementRefresh(eventId);
     // The row is gone, so which team it sat on is unknown — nudge every crew of the event.
     this.planEvents?.emit(eventId, ALL_TEAMS, 'drivers', actorUserId);
